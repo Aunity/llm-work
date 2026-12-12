@@ -100,7 +100,7 @@ def render_plugin(harness, browser=None, workflow_only=False):
     if not workflow_only:
         rules += "\n" + (ROOT / "baseline/AGENTS.md").read_text(encoding="utf-8")
     put("rules.md", rules)
-    manifest = {"name": "workstyle", "version": "1.0.0", "description": "Project-oriented work, learning and task handoff across terminal CLIs",
+    manifest = {"name": "workstyle", "version": "1.1.0-beta.1", "description": "Project-oriented work, learning and task handoff across terminal CLIs",
                 "author": {"name": "Workstyle contributors"}}
     if harness == "cursor":
         put("rules/workstyle.mdc", "---\ndescription: Workstyle task execution and project handoff\nalwaysApply: true\n---\n\n" + rules)

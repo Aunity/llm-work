@@ -77,6 +77,8 @@ else:
         for name in ("claude", "cursor"):
             self.install(name)
             bundle = self.home / "plugins" / name
+            manifest = json.loads((bundle / f".{name}-plugin/plugin.json").read_text())
+            self.assertEqual(manifest["version"], "1.1.0-beta.1")
             self.assertTrue((bundle / "licenses/workflow.LICENSE").is_file())
             self.assertTrue((bundle / "skills/teach/MISSION-FORMAT.md").is_file())
             self.assertTrue((bundle / "skills/workstyle-task/references/task-record.md").is_file())
