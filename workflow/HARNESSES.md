@@ -10,7 +10,9 @@ llm-work use claude             # 记住默认工具，可选 codex / claude / c
 cd /path/to/project
 llm-work                       # 只读了解当前目录并交接
 llm-work --harness cursor       # 仅本次切换
-llm-work continue              # 新会话读取项目任务记录
+llm-work focus                 # 只读梳理目标、支线和下一步
+llm-work focus --local         # 仅显示本地保存的主线
+llm-work continue              # 新会话按项目交接材料、任务记录和当前文件接手
 llm-work resume                # 当前工具的历史选择器
 llm-work resume --last          # 当前工具在此项目的最近对话
 ```
@@ -28,6 +30,12 @@ llm-work resume --last          # 当前工具在此项目的最近对话
 | Cursor Agent | 每个新会话的首条请求载入受管 `rules.md`；同时提供原生 `.mdc` 规则 | `--plugin-dir` 加载 `.cursor-plugin/plugin.json` 和 `skills/` | `--resume` / `--continue` |
 
 共享核心在 [core.md](core.md)，无任务启动规则在 [startup.md](startup.md)。Claude 和 Cursor 的插件包含默认 14 个技能、原始参考文件与许可证；`--workflow-only` 只包含 5 个工作流技能。`teach` / `retro` 在生成副本中恢复 `disable-model-invocation: true`，上游 vendored 文件不改写。显式 `learn` / `retro` 启动请求指向所选插件中的技能文件，避免依赖不同工具的斜杠命令命名。
+
+普通工作请求由模型按任务需要读取 `workstyle-task`。Codex 的启动提示使用普通技能名，避免给简单问题预加载完整技能。用户在工作请求中主动写出的 `$workstyle-task` 原样保留。`focus` 和 `continue` 显式调用任务技能，Claude 和 Cursor 使用插件内的文件路径。只读范围由工作指令表达，文件访问权限仍由宿主控制。
+
+Codex 的 `focus --request` 把含美元符号的讨论材料编码为可还原的 JSON 字符串，将美元符号写为 `\u0024`。这样讨论 `$teach` 时可避免首个请求同时预加载教学技能。该处理仅用于整理入口，普通工作请求和后续对话沿用 CLI 原有行为。
+
+`focus --local` 直接在选定目录运行仓库自带的 [task_index.py](skills/workstyle-task/scripts/task_index.py)，使用 Python 的 `-I -B` 隔离导入并禁写字节码。不会选择或启动 CLI。加 `--dry-run` 只显示命令和目录。普通 JSON 索引不会包含主线正文，只有显式本地查看才输出摘要。详见[使用说明](../QUICKSTART.md#整理思路与回到主线)。
 
 Claude / Cursor 插件带有 DeepWiki 与锁定版本的隔离 Playwright MCP。工具自己的其他 MCP 保留；首次加载可能需要原生审批，启动器不自动批准。Codex 的完整 baseline 另有 Context7 与普通 Playwright 配置；这一层仍按 Codex 格式部署。其他 CLI 可以继续使用已有的 Context7 配置，缺失时按核心规则说明查证限制。
 

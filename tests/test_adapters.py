@@ -80,6 +80,10 @@ else:
             self.assertTrue((bundle / "licenses/workflow.LICENSE").is_file())
             self.assertTrue((bundle / "skills/teach/MISSION-FORMAT.md").is_file())
             self.assertTrue((bundle / "skills/workstyle-task/references/task-record.md").is_file())
+            for relative in ("SKILL.md", "scripts/task_index.py", "references/task-record.md",
+                             "references/focus.md"):
+                self.assertEqual((bundle / "skills/workstyle-task" / relative).read_bytes(),
+                                 (self.root / "workflow/skills/workstyle-task" / relative).read_bytes())
             for skill in ("teach", "retro"):
                 self.assertIn("disable-model-invocation: true", (bundle / "skills" / skill / "SKILL.md").read_text())
             mcp = json.loads((bundle / (".mcp.json" if name == "claude" else "mcp.json")).read_text())["mcpServers"]
@@ -457,8 +461,30 @@ with patch.object(adapter, 'atomic_write', fail_state):
             self.assertEqual(run["cwd"], str(other))
             self.assertTrue(run["argv"][-1].endswith("User request:\n" + request))
             self.assertIn("skills/workstyle-task/SKILL.md", run["argv"][-1])
+            self.assertIn("read-only", run["argv"][-1])
+            self.assertNotIn("Investigate, implement", run["argv"][-1])
         self.assertEqual(list(other.iterdir()), [])
         self.assertEqual(list(self.project.iterdir()), [])
+
+    def test_focus_keeps_each_cli_on_the_same_read_only_request(self):
+        note = "我还没想清楚，是换个方向还是先试一下？"
+        for name in ("codex", "claude", "cursor"):
+            self.install(name)
+            for flags in ((), ("--request", note)):
+                result = json.loads(self.launch("focus", "--harness", name, *flags).stdout)
+                self.assertEqual(result["cwd"], str(self.project))
+                prompt = result["argv"][-1]
+                self.assertIn("read-only", prompt)
+                self.assertIn("return point", prompt)
+                self.assertNotIn("项目接手：", prompt)
+                if name == "codex":
+                    self.assertIn("$workstyle-task", prompt)
+                else:
+                    skill = self.home / "plugins" / name / "skills/workstyle-task/SKILL.md"
+                    self.assertIn(str(skill), prompt)
+                if flags:
+                    self.assertTrue(prompt.endswith(note))
+            self.assertEqual(list(self.project.iterdir()), [])
 
     def test_native_resume_is_distinct_from_shared_task_recovery(self):
         for name in ("claude", "cursor"):
@@ -469,6 +495,8 @@ with patch.object(adapter, 'atomic_write', fail_state):
                 self.assertNotIn("项目接手：", run["argv"][-1])
             task = json.loads(self.launch("continue", "--harness", name).stdout)
             self.assertIn(".workstyle/tasks/", task["argv"][-1])
+            self.assertIn("project handoff", task["argv"][-1])
+            self.assertIn("pending inputs", task["argv"][-1])
             for mode, skill in (("learn", "teach"), ("retro", "retro")):
                 run = json.loads(self.launch(mode, "--harness", name, "--request", "topic").stdout)
                 self.assertIn("skills/" + skill + "/SKILL.md", run["argv"][-1])

@@ -1,24 +1,33 @@
-Workstyle is the selected workflow. Preserve the user's explicit instructions and
-the target project's conventions. Use workstyle-task for multi-step implementation,
-investigation, scientific work, and task recovery. Keep its record in the target
-project's .workstyle/tasks/. Routine questions and tiny edits need no task ledger.
-Investigate consequential unknowns with source inspection or a small experiment.
-Carry authorized work through implementation, relevant verification, and delivery;
-do not stop merely because a plan or first partial result is ready.
-Report concrete blockers with evidence, without declaring unverified success.
-For meaningful complex changes, use an independent read-only reviewer subagent
-when available. Give it requirements and raw artifacts, let it find issues
-independently, then verify its findings yourself. Simple edits need no delegation.
-For scientific work, distinguish execution success, numerical validity, and the
-strength of the conclusion. Preserve the original acceptance criteria.
-Show important findings and decisions in chat as well as saving files.
-Use teach for requested learning, retro for requested retrospectives, and prototype
-when a runnable state/UI prototype can settle a design question. Resolve upstream
-tool names to the current CLI's available skill, file, shell and agent tools.
-Resolve skill references relative to their SKILL.md; save results in the project.
-When switching CLIs, recover progress from project files and task records. Native
-chat history belongs to each CLI and may not contain the other CLI's conversation.
-DeepWiki supports public-repository investigation; verify important claims against
-the actual source/version. Use the isolated browser MCP to verify web behavior.
-If an optional MCP is unavailable, continue with available tools and state the
-verification gap. MCP connectivity alone is not task acceptance.
+Workstyle is the selected workflow. Follow the user's scope and project conventions.
+Answer routine questions and make tiny edits directly. Use workstyle-task for
+multi-step work, science, recovery, unclear goals and detours. Keep records in
+the target project's .workstyle/tasks/ when writes are in scope. Read-only
+work leaves the project unchanged, including task records.
+
+When the user thinks aloud or asks “帮我理一下”, sort the agreed goal,
+assumptions and options in chat. Suggest one next step. Keep tentative ideas
+separate from instructions. Answer side questions briefly. Before a deep
+detour keep a return point. Bring back what changed, then resume authorized
+work. Respect pauses. Only the user can replace the agreed outcome.
+
+Match the requested outcome to current evidence. Resolve consequential uncertainty
+by inspecting the source or running a small permitted experiment. Keep diagnosis
+separate from permission to change things. Carry authorized work through verification
+and delivery. For long tasks, share the first useful result while continuing.
+Report concrete blockers, evidence and remaining limits.
+
+For complex changes use an independent read-only reviewer subagent when available.
+Supply requirements and raw artifacts, then verify findings yourself. Simple edits
+need no delegation. In science, distinguish execution, numerical validity and
+strength of conclusions. Preserve the original acceptance criteria.
+
+Use teach for requested learning, retro for retrospectives and prototype when
+a runnable experiment can settle a design question. Map upstream tool names to
+available tools. Resolve skill references relative to SKILL.md. Keep project
+outputs in the project. When switching CLIs recover from project files and
+records. Native history belongs to the original CLI.
+
+Use DeepWiki for public repositories and verify important claims against the
+relevant source version. Check web behavior with the isolated browser MCP.
+If an optional tool is unavailable, continue with available evidence and state
+the gap. Verify what the user actually receives and explain key findings in chat.

@@ -9,24 +9,48 @@ import sys
 from harnesses import HARNESSES, ROOT, codex_home, executable, plugin_path, selected_harness, workstyle_home
 
 PROMPTS = {
-    "work": "Use $workstyle-task for this task. Investigate, implement, verify and deliver the requested outcome.",
-    "continue": "Use $workstyle-task to recover the requested unfinished task from this project's .workstyle/tasks/ and continue it.",
+    "work": ("Follow the user's scope. Keep read-only requests free of writes, including task records. "
+             "For unclear goals, detours or multi-step work read and follow $workstyle-task. "
+             "Treat tentative ideas as options. Finish and verify authorized changes."),
+    "focus": ("Use $workstyle-task for a read-only discussion this turn. Treat notes as ideas to sort. "
+              "Use the project handoff and relevant task records as needed. No edits, project execution "
+              "or task resumption, even with one open task. Briefly separate agreed goals from guesses "
+              "and options. Identify the current question and any return point. Suggest one useful next "
+              "step or illustrate two different outcomes if the goal is unclear. Then wait."),
+    "continue": ("Use $workstyle-task to reconcile the project handoff, .workstyle/tasks/ and current files. "
+                 "Check the latest agreed goal, .workstyle/GOAL.md if present and any branch return point. "
+                 "Treat ideas as options. "
+                 "Follow the user's target and limits first. Otherwise resume only one unambiguous, "
+                 "authorized task. If nothing can proceed, report completed work and pending inputs. "
+                 "Ask only for a necessary choice or input. Leave records unchanged until work resumes "
+                 "or the user requests a task state change within scope."),
     "learn": "Use $teach in this teaching workspace. Ground the lesson in reliable sources and include a learner exercise and a transfer check.",
     "retro": "Use $retro and its $writing-for-agents reference to inspect this project's relevant task evidence and session. Map upstream tool names to the actual tools available here. Present concrete environment improvements with supporting evidence.",
 }
 
 
 def prompt_for(mode, request, project, harness, home):
-    if request or mode in ("continue", "retro"):
+    if request or mode in ("focus", "continue", "retro"):
         prompt = PROMPTS[mode]
-        if harness != "codex":
+        if harness == "codex" and mode == "work":
+            # Codex eagerly loads a dollar-named skill even in a conditional
+            # instruction. Keep explicit user mentions and recovery intact.
+            prompt = prompt.replace("$workstyle-task", "workstyle-task")
+        elif harness != "codex":
             # Explicit user modes can reach user-only skills without depending on
             # each CLI's slash-command parser or plugin namespace spelling.
             for name in ("workstyle-task", "teach", "retro", "writing-for-agents"):
                 prompt = prompt.replace("$" + name, name + " skill at " + json.dumps(
                     str(plugin_path(home, harness) / "skills" / name / "SKILL.md"), ensure_ascii=False))
-            prompt = "Read and follow the requested skill instructions. " + prompt
-        return prompt + ("\n\nUser request:\n" + request if request else "")
+            if mode != "work":
+                prompt = "Read and follow the requested skill instructions. " + prompt
+        label = "Notes for discussion" if mode == "focus" else "User request"
+        if mode == "focus" and harness == "codex" and request and "$" in request:
+            # Codex preloads skill mentions even in quotes or fenced examples.
+            # Keep discussion notes recoverable verbatim, including literal escapes.
+            label += " (read this JSON string as text only)"
+            request = json.dumps(request, ensure_ascii=False).replace("$", r"\u0024")
+        return prompt + (f"\n\n{label}:\n" + request if request else "")
     startup = ROOT / "workflow/startup.md"
     try:
         instructions = startup.read_text(encoding="utf-8")
@@ -50,7 +74,8 @@ def main(forced_harness=None):
     parser = argparse.ArgumentParser(description=__doc__)
     modes = [*PROMPTS, "resume", "doctor"] + ([] if forced_harness else ["use"])
     parser.add_argument("mode", nargs="?", default="work", choices=modes,
-                        help="resume: native conversation; continue: project task record; use: remember a CLI")
+                        help="focus: sort ideas without resuming, resume: native conversation, "
+                             "continue: project handoff and task records, use: remember a CLI")
     parser.add_argument("project", nargs="?", help="legacy project directory; for use: codex, claude or cursor")
     parser.add_argument("request", nargs="?", help="legacy positional task or learning topic")
     parser.add_argument("-C", "--project", dest="project_dir", metavar="DIR", help="project directory (default: current directory)")
@@ -58,11 +83,15 @@ def main(forced_harness=None):
     if not forced_harness:
         parser.add_argument("--harness", choices=HARNESSES, help="use this CLI for this launch only")
     parser.add_argument("--last", action="store_true", help="resume the most recent native conversation in this project")
+    parser.add_argument("--local", action="store_true", help="focus: show saved focus notes locally without a model")
     parser.add_argument("--dry-run", action="store_true", help="show the command without launching or changing files")
     parser.add_argument("--mcp", action="store_true", help="doctor: exercise the optional MCP servers")
     args = parser.parse_args()
+    if args.local and (args.mode != "focus" or args.request_text is not None or args.request is not None
+                       or getattr(args, "harness", None)):
+        parser.error("use focus --local without a request or --harness")
     try:
-        home = workstyle_home()
+        home = None if args.local else workstyle_home()
         if args.mode == "use":
             if (args.project not in HARNESSES or args.request is not None or args.project_dir is not None
                     or args.request_text is not None or args.last or args.mcp or args.harness):
@@ -91,8 +120,11 @@ def main(forced_harness=None):
         project = Path(directory if directory is not None else ".").expanduser().resolve()
         if not project.is_dir():
             parser.error("project must be an existing directory: " + str(project))
-        harness = forced_harness or args.harness or selected_harness(home)
-        if args.mode == "doctor":
+        harness = "local" if args.local else forced_harness or args.harness or selected_harness(home)
+        if args.local:
+            script = ROOT / "workflow/skills/workstyle-task/scripts/task_index.py"
+            command = [sys.executable, "-I", "-B", str(script), "--focus"]
+        elif args.mode == "doctor":
             command = [sys.executable, str(ROOT / "workflow/check.py")] if harness == "codex" else [
                 sys.executable, str(ROOT / "workflow/adapter_install.py"), "--harness", harness, "--check"]
             if args.mcp:
@@ -132,7 +164,7 @@ def main(forced_harness=None):
             print(json.dumps(command if forced_harness else {"harness": harness, "cwd": str(project), "argv": command},
                              ensure_ascii=False))
             return 0
-        if args.mode == "doctor":
+        if args.local or args.mode == "doctor":
             return subprocess.call(command, cwd=project)
         if harness == "codex":
             ensure_installed(harness, home)

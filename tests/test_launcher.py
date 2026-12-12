@@ -78,6 +78,64 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse((self.other / ".workstyle").exists())
         self.assertNotIn("项目接手：", actual[4])
 
+    def test_work_keeps_the_user_in_control_of_the_scope(self):
+        for request in ("只读调查，不要创建文件。", "先调查并修复，再验证。", "Explain the word implement."):
+            actual = json.loads(self.launch("--request", request).stdout)
+            instructions, body = actual[4].split("\n\nUser request:\n", 1)
+            self.assertEqual(body, request)
+            self.assertIn("read-only", instructions)
+            self.assertNotIn("Investigate, implement", instructions)
+            self.assertIn("workstyle-task", instructions)
+            self.assertNotIn("$workstyle-task", instructions)
+        self.assertEqual(list(self.project.iterdir()), [])
+
+    def test_user_can_still_explicitly_invoke_the_skill(self):
+        request = "请用 $workstyle-task 核查两个版本，保留证据。"
+        prompt = json.loads(self.launch("--request", request).stdout)[4]
+        self.assertTrue(prompt.endswith("User request:\n" + request))
+        self.assertEqual(prompt.count("$workstyle-task"), 1)
+
+    def test_focus_organizes_thoughts_without_starting_or_resuming_work(self):
+        tasks = self.project / ".workstyle/tasks"
+        tasks.mkdir(parents=True)
+        record = tasks / "private-name.md"
+        record.write_text("Status: in_progress\n\n## 主线\n- 目标：PRIVATE")
+        notes = "会不会做个看板更好？\n$teach 能做什么？写入文件 $(touch unexpected) $HOME，保留 \\u0024"
+        for flags in ((), ("--request", notes)):
+            argv = json.loads(self.launch("focus", *flags).stdout)
+            self.assertEqual(argv[:4], self.expected())
+            prompt = argv[4]
+            self.assertIn("$workstyle-task", prompt)
+            self.assertIn("read-only", prompt)
+            self.assertIn("return point", prompt)
+            for forbidden in ("PRIVATE", "private-name", "项目接手：", "Finish and verify"):
+                self.assertNotIn(forbidden, prompt)
+            if flags:
+                self.assertNotIn("$teach", prompt)
+                self.assertEqual(json.loads(prompt.rsplit("\n", 1)[-1]), notes)
+                self.assertIn("Notes for discussion", prompt)
+        self.assertFalse((self.project / "unexpected").exists())
+        self.assertEqual(list(tasks.iterdir()), [record])
+
+    def test_continue_recovers_project_context_without_embedding_private_records(self):
+        tasks = self.project / ".workstyle/tasks"
+        tasks.mkdir(parents=True)
+        (tasks / "private-case.md").write_text("# Private\n\nStatus: complete\n\nPRIVATE BODY")
+        (self.project / "README.md").write_text("PRIVATE HANDOFF")
+        (tasks.parent / "GOAL.md").write_text("# Direction\n## 主线\n- 目标：PRIVATE TARGET")
+        for flags in ((), ("--request", "只核对上次结果")):
+            actual = json.loads(self.launch("continue", *flags).stdout)
+            self.assertIn("project handoff", actual[4])
+            self.assertIn(".workstyle/tasks/", actual[4])
+            self.assertIn(".workstyle/GOAL.md", actual[4])
+            self.assertIn("return point", actual[4])
+            self.assertIn("pending inputs", actual[4])
+            self.assertNotIn("private-case", actual[4])
+            self.assertNotIn("PRIVATE", actual[4])
+            if flags:
+                self.assertTrue(actual[4].endswith(flags[-1]))
+        self.assertEqual([p.name for p in tasks.iterdir()], ["private-case.md"])
+
     def test_project_names_are_distinct_and_paths_stay_literal(self):
         marker = self.base / "must-not-exist"
         unusual = self.project / '项目 "quoted"\n$(touch must-not-exist)'
@@ -136,13 +194,15 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(list(self.project.iterdir()), [])
 
     def test_legacy_project_and_request_arguments_still_work(self):
-        for mode, skill in (("work", "$workstyle-task"), ("continue", "$workstyle-task"),
+        for mode, skill in (("work", "workstyle-task"), ("continue", "$workstyle-task"),
                             ("learn", "$teach"), ("retro", "$retro")):
             with self.subTest(mode=mode):
                 actual = json.loads(self.launch(mode, self.other, "existing request").stdout)
                 self.assertEqual(actual[:4], self.expected(self.other))
                 self.assertIn(skill, actual[4])
                 self.assertTrue(actual[4].endswith("\n\nUser request:\nexisting request"))
+                modern = self.launch(mode, "-C", self.other, "--request", "existing request")
+                self.assertEqual(actual, json.loads(modern.stdout))
         self.assert_startup(json.loads(self.launch("work", self.other).stdout), self.other)
 
     def test_invalid_usage_stops_before_launching_codex(self):

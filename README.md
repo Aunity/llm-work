@@ -25,7 +25,11 @@ cd /path/to/project
 llm-work
 ```
 
-启动后会自动只读查看当前目录：空目录提示你安排新任务；已有项目先读取说明、进展与交接材料，结合当前文件给出背景摘要和下一步选择。这个阶段不创建任务记录或课程，也不自动执行旧待办。接着直接说明要做的事即可。
+启动后先只读了解当前目录。空目录等待你安排任务，已有项目结合说明、交接材料和当前文件给出下一步选择。这个阶段不创建任务记录或课程，也不自动执行旧待办。
+
+**还没想清楚时，直接说“我有点乱了，帮我理一下”。** AI 会把已经确定的目标和还在考虑的想法分开，指出当下值得解决的一个问题。深入支线之前记下回来后先做什么。想法可以随时提出，明确决定换方向时再调整目标。
+
+换个会话梳理思路用 `llm-work focus`。只想在终端看已记下的主线和返回点，用 `llm-work focus --local`，不启动模型。详见[整理思路与回到主线](QUICKSTART.md#整理思路与回到主线)。
 
 选择常用工具一次，之后继续用 `llm-work`：
 
@@ -34,7 +38,9 @@ llm-work use claude     # 或 codex、cursor
 llm-work               # 在当前项目开始
 ```
 
-临时切换用 `llm-work --harness cursor`，不改变默认选择。`llm-work continue` 读取当前项目 `.workstyle/tasks/` 接续工作；`llm-work resume` 恢复所选 CLI 自己的原对话。指定目录用 `llm-work -C /path/to/project`。启动规则集中维护在 [项目交接指令](workflow/startup.md)。
+想跨会话接着做，用 `llm-work continue`。新会话会对照项目交接材料、任务记录和现有文件。只有一项明确可做的工作时直接接续，有多项可选时先让你选。子任务都已完成时，还会检查项目是否在等材料或决定。也可以[指定接手范围](QUICKSTART.md#工作学习与恢复)。
+
+恢复当前 CLI 的原对话用 `llm-work resume`。临时切换用 `llm-work --harness cursor`，不改变默认选择。指定目录用 `llm-work -C /path/to/project`。启动规则集中维护在[项目交接指令](workflow/startup.md)。
 
 ## 工作原理
 
@@ -54,7 +60,7 @@ flowchart LR
 
 三种 CLI 的加载接口不同：Codex 使用独立 profile；Claude 追加系统指令并加载本地插件；Cursor 加载插件，并在新会话首条请求中明确带上规则。CLI 的接入差异集中在 [启动器](workflow/launcher.py) 与 [适配安装器](workflow/adapter_install.py)。
 
-多步骤工作的目标、决定、证据和下一步写在目标项目 `.workstyle/tasks/`。切换工具后，`continue` 让新会话阅读这些文件恢复进度；`resume` 使用当前工具自己的历史。只有已保存到项目文件的内容能够以这种方式交接，配置仓库本身不会替你同步各个项目。
+允许写入的多步骤工作在目标项目 `.workstyle/tasks/` 记录目标、决定、证据和下一步。只读请求保持项目原样。简单问答和小改动无需建记录。跨工具交接依赖已保存的项目文件，配置仓库不会替你同步各个项目。
 
 MCP 为 CLI 提供额外工具，例如 DeepWiki 的仓库资料和 Playwright 的浏览器操作。新机器克隆此仓库并运行安装器后，会按该机器的路径生成配置；账号、模型选择和项目材料由各自的 CLI 与项目管理。
 

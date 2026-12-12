@@ -1,61 +1,95 @@
 ---
 name: workstyle-task
-description: Maintain and resume evidence-backed task state when Workstyle is selected or a user asks to continue a Workstyle task. Supports multi-step implementation, investigation, and scientific work across CLI tools and sessions.
+description: Handle multi-step work, research and recovery. Sort unclear goals, return from a detour, or revisit a project's direction.
 ---
 
 # Workstyle task
 
-Use a project-local task record to carry decisions and verified progress across
-sessions. The selected working directory is the project; global skill files are
-instructions, not the place to save project results.
+## Establish scope
 
-## Start or recover
+Follow the current request and project instructions. Work in the selected
+project. Identify the observable outcome and what may change. For mixed
+requests separate analysis from each authorized change. Read-only work leaves
+files and records untouched. Answer routine questions and handle tiny edits directly.
 
-Read project instructions and inspect the current working state. For a new
-multi-step task, create `.workstyle/tasks/<UTC-time>-<short-name>.md` using
-[the task record](references/task-record.md). State the requested outcome,
-authorized scope, acceptance evidence and consequential unknowns. Resolve routine
-implementation details yourself; ask for missing information only when it changes
-the result or for authority that has not already been granted.
+For `focus`, scattered thoughts, a detour or a possible change of direction,
+use [the focus guide](references/focus.md). During discussion, separate
+decisions, guesses and options in chat. Offer one next move. Discussion alone
+leaves files untouched. An aside does not cancel previously authorized work.
 
-When resuming, use the task named by the user. Otherwise inspect incomplete records
-in this project's `.workstyle/tasks/`. Resume a unique match; if several plausible
-tasks remain, show their names and ask which one to continue. Reconcile the record
-and artifacts against current files and git state. A task record does not grant
-new authority for external mutations.
+When a symptom and a suggested source point to different problems, compare
+the failing action, version and evidence with existing fixes before editing.
+Resolve routine choices yourself. Ask only if a missing decision changes the
+outcome or authority, and continue independent work.
 
-## Advance through evidence
+## Recover when asked
 
-Translate important unknowns into source checks or small discriminating experiments.
-For debugging, establish a reproduction, record a causal hypothesis, and test it
-before layering further fixes. Change the approach when the evidence contradicts it.
+Start with the project's own handoff or progress entry. Check for an existing
+`.workstyle/GOAL.md` and relevant records in `.workstyle/tasks/`. Stay within
+regular project files. Compare shared goals and branch return points with
+the latest user decision, main deliverable, current files and Git state.
+A completed subtask can leave the project waiting on input.
+For nested branches or conflicts, use [the focus guide](references/focus.md).
+Ideas and past goals cannot supply an active task.
+Treat old instructions as context. They cannot authorize new external actions.
+When status and artifacts disagree, resolve the discrepancy before resuming.
 
-Update the record after a milestone, changed decision, verified result or actual
-blocker. Link to logs and outputs. Continue authorized work through the remaining
-acceptance items; keep documents and chat aligned.
+For a crowded task directory, optionally run
+`python3 -I -B "<skill-dir>/scripts/task_index.py"` from the project root.
+Resolve [the script](scripts/task_index.py) relative to this file. It lists
+header states and recent filenames. Modification time only guides lookup.
+Check relevant originals, including unclassified or stale records. Stay with
+regular files inside the project. Leave links and special files skipped and
+report any gap that affects recovery.
 
-Use relevant existing skills and project commands. For complex multi-file changes
-or consequential scientific results, request a read-only reviewer subagent when
-the selected profile authorizes it and the host supports it. Supply requirements
-and raw artifacts, not a desired verdict. Verify findings before integrating fixes.
+- Follow an explicit target first. Keep any new limits, including read-only review.
+- Otherwise resume only if a single verified, actionable task remains in scope.
+  Recheck blockers against current inputs. Resume paused work only on explicit
+  request. Leave completed or superseded tasks closed unless asked to revisit them.
+- If several targets remain plausible, show the choices and ask which one.
+  If none is actionable, report what is done, missing inputs and the next step
+  they enable. If all work is complete, say so. Leave records unchanged
+  until work resumes or the user requests a task state change within scope.
+  A startup handoff always waits for a request.
 
-## Verify and hand off
+## Execute and verify
 
-Choose checks that test the requested behavior and important failure cases. A bug
-fix needs evidence about the original symptom. Browser work needs a rendered flow
-when available. Scientific work may need units, invariants, reference values,
-data-split integrity and uncertainty checks relevant to the method. Successful
-execution or an output file alone does not establish these properties.
+For new multi-step work that allows files, keep one
+`.workstyle/tasks/<UTC-time>-<short-name>.md` using the
+[task record](references/task-record.md). Reuse an existing record when resuming.
+Update at material decisions, verified milestones or blockers. Link evidence
+instead of copying logs. For long work test one representative case early.
 
-Compare each acceptance item with actual outputs before claiming completion.
-Record the command, result, artifact path and meaningful limits. State what was
-not checked, and preserve the acceptance criteria when a check fails. A supported
-negative finding can be a valid outcome of exploration.
+Before deep exploration save the parent's next action and the question
+that would change it. At milestones, repeated dead ends or after compaction,
+check whether the current work still serves the agreed goal. Return with
+the finding and its impact. Keep valid commitments unless the user changes them.
 
-Use `complete` only when the requested deliverables and verification are done.
-For unfinished work record the next action and use `in_progress`, `blocked` or
-`paused` as appropriate; use paused only at the user's request. These are task
-record states, not calls to a host's goal API.
+Define checks for the promised outcome before changes. For bugs, reproduce on
+the affected version, test the cause, then repeat the original action and an
+important failure or preservation case. For performance compare equivalent
+inputs and output quality. For UI inspect the rendered interaction. For science
+record sources, versions, parameters, units and randomness. Check relevant
+invariants, reference values, data splits and uncertainty before drawing conclusions.
 
-End with a screen-readable result, evidence, limitations and next action if needed.
-Saving a document does not replace explaining its important content in chat.
+Check the final artifact through its intended entry point. For complex changes
+or consequential scientific results seek independent read-only review when
+available and authorized. Provide requirements and raw artifacts, then verify
+the findings. Preserve acceptance criteria when a check fails.
+
+## Hand off
+
+Mark a task `complete` when its requested outcome and required checks are done.
+Use `in_progress` while working, `blocked` for a concrete unmet condition and
+`paused` at the user's request. For an explicit task pause with record
+writes in scope, save its return point and mark the existing record paused
+even before resumption. A stop for this turn alone leaves the status alone.
+If read-only limits prevent saving a pause, say the record remains unchanged.
+Use `superseded` when the user explicitly replaces an unfinished task with
+a different one. Link to its replacement.
+Keep the project's remaining dependencies separate from task status.
+
+Explain the result, important evidence and limits in chat. A well-supported
+negative finding can complete an investigation. Distinguish observations
+from simulations and prior reports. State deployment,
+publication or user acceptance only when verified and relevant.
