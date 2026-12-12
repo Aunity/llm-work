@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -14,6 +15,11 @@ import tempfile
 
 from harnesses import HARNESSES, ROOT, executable, load_json, plugin_path, workstyle_home
 from install import SKILLS, atomic_write, profile_text
+
+
+# Claude adds the plugin namespace to every MCP tool name; keep it within
+# the 64-character function-name limit used by compatible model gateways.
+BROWSER_SERVER_NAMES = {"claude": "browser", "cursor": "workstyle_browser"}
 
 
 def json_bytes(value):
@@ -101,7 +107,7 @@ def render_plugin(harness, browser=None, workflow_only=False):
     put("." + harness + "-plugin/plugin.json", json_bytes(manifest))
     servers = {"workstyle_deepwiki": {"type": "http", "url": config["mcp_servers"]["workstyle_deepwiki"]["url"]}}
     browser_config = config["mcp_servers"]["workstyle_browser"]
-    servers["workstyle_browser"] = {"type": "stdio", "command": browser_config["command"], "args": browser_config["args"]}
+    servers[BROWSER_SERVER_NAMES[harness]] = {"type": "stdio", "command": browser_config["command"], "args": browser_config["args"]}
     put(".mcp.json" if harness == "claude" else "mcp.json", json_bytes({"mcpServers": servers}))
     return files
 
@@ -249,21 +255,49 @@ def install_adapter(home, harness, bindir, rendered=None, update=False, uninstal
     print("Ready:", harness, "— run llm-work (or llm-work --harness " + harness + ")")
 
 
+def check_claude_tool_names(plugin, server, tools):
+    """Check Claude's qualified names against the gateway limit without truncating them."""
+    seen = set()
+    for tool in tools:
+        name = re.sub(r"[^A-Za-z0-9_-]", "_", f"mcp__plugin_{plugin}_{server}__{tool}")
+        if len(name) > 64:
+            raise RuntimeError(f"Claude MCP tool name is {len(name)} characters (limit 64): {name}")
+        if name in seen:
+            raise RuntimeError("Duplicate Claude MCP tool name: " + name)
+        seen.add(name)
+    return max(map(len, seen), default=0)
+
+
 def check_adapter(home, harness, mcp=False):
     binary = executable(harness, probe=True)
     state = verify_installation(home, harness)
     report = {"harness": harness, "static_checks": "pass", "files": len(state["files"])}
     bundle = plugin_path(home, harness)
+    if mcp and harness == "codex":
+        raise RuntimeError("Use llm-work --harness codex doctor --mcp for Codex")
+    if harness == "claude" or mcp:
+        servers = load_json(bundle / (".mcp.json" if harness == "claude" else "mcp.json"))["mcpServers"]
     if harness == "claude":
+        if "workstyle_browser" in servers:
+            raise RuntimeError("Legacy Claude server workstyle_browser produces 65-character tool names. "
+                               "From the repository root, rerun python3 workflow/bootstrap.py --harness claude "
+                               "--update --skip-deps with your original options (--workflow-only, --bin-dir, "
+                               "--workstyle-home, --browser-executable if used), then restart Claude.")
         subprocess.run([binary, "plugin", "validate", str(bundle)], check=True, timeout=30)
     if mcp:
-        if harness == "codex":
-            raise RuntimeError("Use llm-work --harness codex doctor --mcp for Codex")
         from check import check_browser, check_deepwiki
-        servers = load_json(bundle / (".mcp.json" if harness == "claude" else "mcp.json"))["mcpServers"]
-        for name, checker in (("workstyle_deepwiki", check_deepwiki), ("workstyle_browser", check_browser)):
+        if harness == "claude":
+            plugin = load_json(bundle / ".claude-plugin/plugin.json")["name"]
+        # Report keys stay stable even when the plugin uses a shorter service name.
+        browser_options = {"include_tools": True} if harness == "claude" else {}
+        checks = (("workstyle_deepwiki", "workstyle_deepwiki", check_deepwiki, {}),
+                  ("workstyle_browser", BROWSER_SERVER_NAMES[harness], check_browser, browser_options))
+        for name, server_name, checker, options in checks:
             try:
-                report[name] = {"status": "pass", **checker(servers[name])}
+                result = {"status": "pass", **checker(servers[server_name], **options)}
+                if harness == "claude":
+                    result["max_tool_name_length"] = check_claude_tool_names(plugin, server_name, result["tools"])
+                report[name] = result
             except Exception as error:
                 report[name] = {"status": "fail", "error": str(error)}
     print(json.dumps(report, ensure_ascii=False, indent=2))

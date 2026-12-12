@@ -73,7 +73,7 @@ def check_deepwiki(config):
     return {"tools": names, "sample_repository": "psf/requests", "content_received": True}
 
 
-def check_browser(config):
+def check_browser(config, *, include_tools=False):
     class Page(BaseHTTPRequestHandler):
         def do_GET(self):
             body = b'<title>Workstyle browser ready</title><button onclick="document.querySelector(\'#result\').textContent=\'verified\'">Verify</button><p id="result">pending</p>'
@@ -135,7 +135,10 @@ def check_browser(config):
                 if "verified" not in output:
                     raise RuntimeError("Browser interaction did not update the page")
                 rpc("tools/call", {"name": "browser_close", "arguments": {}}, 5)
-                return {"tools_count": len(names), "local_navigation": True, "page_interaction": True}
+                result = {"tools_count": len(names), "local_navigation": True, "page_interaction": True}
+                if include_tools:
+                    result["tools"] = names
+                return result
             finally:
                 selector.close()
                 process.stdin.close()

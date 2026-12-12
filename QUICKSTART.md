@@ -120,6 +120,8 @@ python3 baseline/check.py --mcp --codex
 
 Codex 检查器支持 `--codex-home /path/to/codex`，即时报告写入 `workflow/check-results.json` 与 `baseline/check-results.json`，不提交 Git。Claude / Cursor 的 doctor 检查原生接口和插件完整性；Claude 另执行原生插件验证，MCP 检查报告打印到终端。MCP 接通不等于真实业务任务已验收。
 
+Claude 使用浏览器工具时遇到 `400 unsupported_messages_request`，可先用 `llm-work --harness claude doctor` 检查旧插件，再按[工具名排查与升级说明](workflow/HARNESSES.md#claude-浏览器工具名与-400-错误)核对完整名称长度。
+
 ## 更新已有机器
 
 在工作区干净且已经配置远端时：

@@ -35,6 +35,22 @@ Claude / Cursor 插件带有 DeepWiki 与锁定版本的隔离 Playwright MCP。
 
 `resume` 沿用原对话的上下文，不注入新任务或再次执行目录探索；旧的非 Workstyle 会话可能没有工作规则。Claude 恢复已有会话也可能沿用系统提示快照。更新共享规则后应新开会话，用 `continue` 从项目文件接手。CLI 内部上下文、权限模式及工具能力仍有差异，统一工作规则不保证模型输出完全相同。
 
+## Claude 浏览器工具名与 400 错误
+
+Claude 会把插件名、服务名和工具名[组合成完整名称](https://code.claude.com/docs/en/mcp#plugin-provided-mcp-servers)。旧服务名 `workstyle_browser` 使 `browser_console_messages` 和 `browser_network_requests` 的全名达到 65 字符，超过部分网关的 64 字符限制，可能触发 `400 unsupported_messages_request`。直接截断会让 `browser_network_request` 和 `browser_network_requests` 重名。
+
+Claude 插件现在用 `browser` 作服务名，上述两个全名缩短到 55 字符。Codex 和 Cursor 仍用 `workstyle_browser`。如果权限规则或钩子引用了旧的完整前缀 `mcp__plugin_workstyle_workstyle_browser__`，请将对应前缀改为 `mcp__plugin_workstyle_browser__`，保留原有工具和权限范围。
+
+在仓库根目录执行第一条命令检查旧安装。若提示仍在使用旧服务名，更新受管插件并重启 Claude。下方示例适用于默认完整安装，复用已有依赖。**精简安装更新时继续加 `--workflow-only`**，保留原来的 5 个技能。自定义安装还需沿用原 `--workstyle-home`、`--bin-dir` 和 `--browser-executable` 选项，启动和检查时使用同一 `WORKSTYLE_HOME`。
+
+```bash
+llm-work --harness claude doctor
+python3 workflow/bootstrap.py --harness claude --update --skip-deps
+llm-work --harness claude doctor --mcp
+```
+
+安装器会备份变更前的插件并更新文件指纹。直接编辑受管的 `.mcp.json` 会触发冲突保护。`doctor --mcp` 按实际发现的工具计算 Claude 完整名称，超过 64 字符或规范化后重名会报错。报告沿用 `workstyle_browser` 和 `workstyle_deepwiki` 两个键，各自列出 `max_tool_name_length`。检查只覆盖该插件的两个服务，不会向模型网关发请求。其他原因也可能返回 400。
+
 ## 安装文件与保护
 
 默认 `WORKSTYLE_HOME=~/.local/share/workstyle`：

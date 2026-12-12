@@ -84,11 +84,124 @@ else:
                 self.assertIn("disable-model-invocation: true", (bundle / "skills" / skill / "SKILL.md").read_text())
             mcp = json.loads((bundle / (".mcp.json" if name == "claude" else "mcp.json")).read_text())["mcpServers"]
             self.assertEqual(mcp["workstyle_deepwiki"]["type"], "http")
-            self.assertIn("--isolated", mcp["workstyle_browser"]["args"])
+            browser_name = "browser" if name == "claude" else "workstyle_browser"
+            self.assertIn("--isolated", mcp[browser_name]["args"])
         self.assertEqual(source, self.snapshot(self.root / "workflow/upstream"))
         rule = (self.home / "plugins/cursor/rules/workstyle.mdc").read_text()
         self.assertIn("alwaysApply: true", rule)
         self.assertIn((self.root / "workflow/core.md").read_text(), rule)
+
+    def test_claude_browser_tool_names_fit_gateway_limit(self):
+        self.install("claude")
+        bundle = self.home / "plugins/claude"
+        plugin_name = json.loads((bundle / ".claude-plugin/plugin.json").read_text())["name"]
+        servers = json.loads((bundle / ".mcp.json").read_text())["mcpServers"]
+        browser_name = next(name for name, config in servers.items() if config["type"] == "stdio")
+        tools = ("browser_console_messages", "browser_network_request",
+                 "browser_network_requests", "browser_take_screenshot")
+        wire_names = [f"mcp__plugin_{plugin_name}_{browser_name}__{tool}" for tool in tools]
+        self.assertEqual(len(wire_names), len(set(wire_names)))
+        for index in (0, 2):
+            self.assertEqual(len(wire_names[index]), 55)
+        old = [f"mcp__plugin_{plugin_name}_workstyle_browser__{tool}" for tool in tools]
+        self.assertEqual([len(name) for name in old[:3]], [65, 64, 65])
+        self.assertEqual(old[1], old[2][:64])  # Truncation would make the tools indistinguishable.
+        for name in wire_names:
+            with self.subTest(tool=name):
+                self.assertLessEqual(len(name), 64, "Gateway rejects overlong MCP tool names")
+
+    def test_claude_mcp_check_uses_generated_server_and_checks_discovered_names(self):
+        self.install("claude")
+        self.install("cursor")
+        program = '''
+from pathlib import Path
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest.mock import patch
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import adapter_install as adapter
+import check
+home = Path(sys.argv[2])
+servers = json.loads((home / 'plugins/claude/.mcp.json').read_text())['mcpServers']
+expected = next(config for config in servers.values() if config['type'] == 'stdio')
+with (patch.object(check, 'check_browser') as browser,
+      patch.object(check, 'check_deepwiki', return_value={'tools': ['read_wiki_structure']})):
+    for names, valid in [(['x' * 33], True), (['x' * 34], False), (['a.b', 'a_b'], False)]:
+        browser.reset_mock()
+        browser.return_value = {'tools': names, 'page_interaction': True}
+        out = StringIO()
+        with redirect_stdout(out):
+            code = adapter.check_adapter(home, 'claude', mcp=True)
+        report = json.loads(out.getvalue())
+        browser.assert_called_once_with(expected, include_tools=True)
+        assert report['workstyle_deepwiki']['max_tool_name_length'] == 61
+        result = report['workstyle_browser']
+        if valid:
+            assert code == 0 and result['max_tool_name_length'] == 64 and result['page_interaction']
+        else:
+            assert code == 1 and result['status'] == 'fail' and 'tool name' in result['error']
+    browser.reset_mock()
+    browser.return_value = {'tools_count': 25, 'page_interaction': True}
+    out = StringIO()
+    with redirect_stdout(out):
+        code = adapter.check_adapter(home, 'cursor', mcp=True)
+    cursor = json.loads((home / 'plugins/cursor/mcp.json').read_text())['mcpServers']
+    browser.assert_called_once_with(cursor['workstyle_browser'])
+    assert code == 0 and 'max_tool_name_length' not in out.getvalue()
+'''
+        run = subprocess.run([sys.executable, "-c", program, str(self.root / "workflow"), str(self.home)],
+                             env=self.env, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_claude_update_migrates_legacy_browser_name_and_keeps_backup(self):
+        self.check_claude_browser_migration()
+
+    def test_claude_browser_migration_preserves_workflow_only_install(self):
+        self.check_claude_browser_migration("--workflow-only")
+
+    def check_claude_browser_migration(self, *options):
+        program = '''
+from pathlib import Path
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import adapter_install as adapter
+rendered = adapter.render_plugin('claude', workflow_only='--workflow-only' in sys.argv[4:])
+data, mode = rendered['.mcp.json']
+config = json.loads(data)
+if 'browser' in config['mcpServers']:
+    config['mcpServers']['workstyle_browser'] = config['mcpServers'].pop('browser')
+rendered['.mcp.json'] = (adapter.json_bytes(config), mode)
+adapter.install_adapter(Path(sys.argv[2]), 'claude', Path(sys.argv[3]), rendered)
+'''
+        subprocess.run([sys.executable, "-c", program, str(self.root / "workflow"), str(self.home), str(self.bindir), *options],
+                       env=self.env, check=True, capture_output=True)
+        bundle = self.home / "plugins/claude"
+        before = self.snapshot(bundle)
+        selection = (self.home / "settings.json").read_bytes()
+        doctor = self.launch("doctor", "--harness", "claude", check=False)
+        self.assertNotEqual(doctor.returncode, 0)
+        self.assertIn("workstyle_browser", doctor.stderr)
+        self.assertIn("--update", doctor.stderr)
+        if "--workflow-only" in options:
+            self.assertIn("--workflow-only", doctor.stderr)
+        self.assertNotEqual(self.install("claude", *options, check=False).returncode, 0)
+        self.assertEqual(self.snapshot(bundle), before)
+        self.install("claude", "--update", *options)
+        servers = json.loads((bundle / ".mcp.json").read_text())["mcpServers"]
+        self.assertIn("browser", servers)
+        self.assertNotIn("workstyle_browser", servers)
+        backups = list((self.home / "backups").glob("*/claude"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(self.snapshot(backups[0]), before)
+        updated = self.snapshot(bundle)
+        self.assertEqual({p for p in before.keys() | updated.keys() if before.get(p) != updated.get(p)},
+                         {".mcp.json"})
+        self.install("claude", "--check")
+        self.install("claude", "--update", *options)
+        self.assertEqual(self.snapshot(bundle), updated)
+        self.assertEqual(len(list((self.home / "backups").glob("*/claude"))), 1)
+        self.assertEqual((self.home / "settings.json").read_bytes(), selection)
 
     def test_workflow_only_contains_five_skills(self):
         self.install("claude", "--workflow-only")
