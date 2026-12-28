@@ -53,6 +53,18 @@ else:
     def snapshot(self, path):
         return {str(p.relative_to(path)): p.read_bytes() for p in path.rglob("*") if p.is_file()}
 
+    def test_version_runs_without_git_cli_profile_or_valid_settings(self):
+        self.home.mkdir()
+        (self.home / "settings.json").write_text("invalid")
+        self.env.update(PATH="", CODEX_HOME=str(self.base / "missing"))
+        for legacy, name in ((False, "llm-work"), (True, "codex-work")):
+            for flag in ("--version", "-V", "-v", "version"):
+                with self.subTest(name=name, flag=flag):
+                    result = self.launch(flag, legacy=legacy)
+                    self.assertEqual(result.stdout, f"{name} 1.1.0-beta.1\n")
+                    self.assertEqual(result.stderr, "")
+        self.assertEqual(list(self.project.iterdir()), [])
+
     def test_native_install_repeat_remove_preserves_accounts_and_project(self):
         for name in ("claude", "cursor"):
             self.install(name)
@@ -78,12 +90,12 @@ else:
             self.install(name)
             bundle = self.home / "plugins" / name
             manifest = json.loads((bundle / f".{name}-plugin/plugin.json").read_text())
-            self.assertEqual(manifest["version"], "1.1.0-beta.1")
+            self.assertEqual(self.launch("--version").stdout, f"llm-work {manifest['version']}\n")
             self.assertTrue((bundle / "licenses/workflow.LICENSE").is_file())
             self.assertTrue((bundle / "skills/teach/MISSION-FORMAT.md").is_file())
             self.assertTrue((bundle / "skills/workstyle-task/references/task-record.md").is_file())
             for relative in ("SKILL.md", "scripts/task_index.py", "references/task-record.md",
-                             "references/focus.md"):
+                             "references/focus.md", "references/drive.md"):
                 self.assertEqual((bundle / "skills/workstyle-task" / relative).read_bytes(),
                                  (self.root / "workflow/skills/workstyle-task" / relative).read_bytes())
             for skill in ("teach", "retro"):

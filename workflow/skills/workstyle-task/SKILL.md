@@ -22,9 +22,16 @@ the failing action, version and evidence with existing fixes before editing.
 Resolve routine choices yourself. Ask only if a missing decision changes the
 outcome or authority, and continue independent work.
 
+For `llm-work drive` or an explicit request for sustained work on a project
+goal, follow [the drive guide](references/drive.md). Keep the same authority
+and acceptance criteria across milestones. A startup handoff, discussion or
+ordinary recovery cannot opt the user into repeated launches.
+
 ## Recover when asked
 
-Start with the project's own handoff or progress entry. Check for an existing
+Start with the project's own handoff or progress entry and recent changes.
+Use headers to select evidence. Read the relevant originals and stop exploring
+when the next decision is supported. Check for an existing
 `.workstyle/GOAL.md` and relevant records in `.workstyle/tasks/`. Stay within
 regular project files. Compare shared goals and branch return points with
 the latest user decision, main deliverable, current files and Git state.
@@ -62,7 +69,9 @@ instead of copying logs. For long work test one representative case early.
 
 Before deep exploration save the parent's next action and the question
 that would change it. At milestones, repeated dead ends or after compaction,
-check whether the current work still serves the agreed goal. Return with
+compare the actual deliverable and remaining gap against the original request,
+source material and acceptance checks. A working script may leave the user's
+question unanswered. Return with
 the finding and its impact. Keep valid commitments unless the user changes them.
 
 Define checks for the promised outcome before changes. For bugs, reproduce on

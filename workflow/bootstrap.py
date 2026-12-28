@@ -90,16 +90,18 @@ def main():
     for harness in harnesses:
         adapter = [sys.executable, ROOT / "workflow/adapter_install.py", "--harness", harness,
                    "--workstyle-home", args.workstyle_home.expanduser().absolute(), "--bin-dir", bindir]
+        registration = [*adapter, *update, *browser, *(["--workflow-only"] if args.workflow_only else [])]
         if harness == "codex":
             run([sys.executable, ROOT / "workflow/install.py", *common, "--bin-dir", bindir, *update, *browser])
             if not args.workflow_only:
                 run([sys.executable, ROOT / "baseline/apply.py", *common, *update])
-            run([sys.executable, ROOT / "workflow/check.py", *common, *(["--mcp"] if args.mcp else [])])
+            run([sys.executable, ROOT / "workflow/check.py", *common, *(["--mcp"] if args.mcp else []),
+                 *([] if args.workflow_only else ["--skip-context7"])])
             if not args.workflow_only:
                 run([sys.executable, ROOT / "baseline/check.py", *common, *(["--mcp"] if args.mcp else [])])
-            run([*adapter, *update])
+            run([*registration, *common])
         else:
-            run([*adapter, *update, *browser, *(["--workflow-only"] if args.workflow_only else [])])
+            run(registration)
             run([*adapter, "--check", *(["--mcp"] if args.mcp else [])])
     print("Installed and checked. Add", bindir, "to PATH, then run llm-work in your project directory.")
     return 0

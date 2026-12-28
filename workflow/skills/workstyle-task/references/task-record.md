@@ -50,6 +50,16 @@ title and metadata. Use a single consecutive list of short one-line fields
 within the first 2048 bytes. Use a colon after each label. Indent nested
 branches with spaces. A shared goal file can use just the title and block.
 Keep details below the block. Leave credentials and private chat text out.
+Use `llm-work focus --local --check NAME.md` from the project to check the
+header after writing a handoff. The check verifies recognition only. Existing
+`completed` and `in-progress` states, asterisks as bullets and bold labels
+are accepted. Write new records in the form above.
+
+For drive, keep one top-level Goal, Current and Next at the start of the list.
+Keep the agreed Goal text stable. Current gives a newly checked fact and
+Next gives an authorized action. Move the hypothesis and branches below
+Next. Include the user's bounds and stop conditions under Outcome and scope.
+Tie each milestone to an acceptance row and preserve any unmet checks.
 
 | 中文 | English |
 | --- | --- |

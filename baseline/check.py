@@ -9,7 +9,6 @@ from pathlib import Path
 import re
 import subprocess
 import time
-import urllib.request
 
 try:
     import tomllib
@@ -20,56 +19,6 @@ ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("workflow_check", ROOT / "workflow/check.py")
 workflow_check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(workflow_check)
-
-
-def check_context7(config):
-    session = None
-
-    def send(method, params=None, request_id=None):
-        nonlocal session
-        payload = {"jsonrpc": "2.0", "method": method}
-        if params is not None:
-            payload["params"] = params
-        if request_id is not None:
-            payload["id"] = request_id
-        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-        if session:
-            headers["Mcp-Session-Id"] = session
-        request = urllib.request.Request(config["url"], json.dumps(payload).encode(), headers=headers)
-        with urllib.request.urlopen(request, timeout=40) as response:
-            session = response.headers.get("Mcp-Session-Id", session)
-            if request_id is None:
-                return
-            if "text/event-stream" in response.headers.get("Content-Type", ""):
-                for line in response:
-                    if line.startswith(b"data:"):
-                        value = json.loads(line[5:])
-                        if value.get("id") == request_id:
-                            break
-                else:
-                    raise RuntimeError("Context7 stream ended without the response")
-            else:
-                value = json.load(response)
-        if "error" in value:
-            raise RuntimeError(str(value["error"]))
-        return value["result"]
-
-    send("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
-                        "clientInfo": {"name": "codex-baseline-check", "version": "1.0"}}, 1)
-    send("notifications/initialized")
-    names = [tool["name"] for tool in send("tools/list", {}, 2)["tools"]]
-    if not {"resolve-library-id", "query-docs"}.issubset(names):
-        raise RuntimeError("Expected Context7 tools are missing")
-    resolved = workflow_check.result_text(send("tools/call", {"name": "resolve-library-id", "arguments": {
-        "libraryName": "requests", "query": "Python Requests HTTP GET timeout parameter"}}, 3))
-    if "/psf/requests" not in resolved:
-        raise RuntimeError("Context7 did not resolve the expected public library")
-    output = workflow_check.result_text(send("tools/call", {"name": "query-docs", "arguments": {
-        "libraryId": "/psf/requests", "query": "How do I set a timeout for requests.get in Python?"}}, 4))
-    if not output.strip() or "timeout" not in output.lower():
-        raise RuntimeError("Context7 returned no relevant documentation")
-    return {"tools": names, "anonymous_access": True, "sample_library": "/psf/requests",
-            "library_resolved": True, "documentation_received": True}
 
 
 def check_prompt(home, skills):
@@ -128,7 +77,7 @@ def main():
                   "plan_mode_reasoning_effort", "web_search", "approval_policy", "sandbox_mode"]}}
     checks = {}
     if args.mcp:
-        checks.update({"context7": lambda: check_context7(config["mcp_servers"]["context7"]),
+        checks.update({"context7": lambda: workflow_check.context7_report(config["mcp_servers"]["context7"], True),
                        "workstyle_deepwiki": lambda: workflow_check.check_deepwiki(config["mcp_servers"]["workstyle_deepwiki"]),
                        "workstyle_browser": lambda: workflow_check.check_browser(browser)})
     if args.codex:

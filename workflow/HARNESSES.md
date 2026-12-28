@@ -13,6 +13,8 @@ llm-work --harness cursor       # 仅本次切换
 llm-work focus                 # 只读梳理目标、支线和下一步
 llm-work focus --local         # 仅显示本地保存的主线
 llm-work continue              # 新会话按项目交接材料、任务记录和当前文件接手
+llm-work drive                 # 在授权范围内持续推进唯一明确的目标
+llm-work drive --status        # 只看当前目录锁和主线摘要
 llm-work resume                # 当前工具的历史选择器
 llm-work resume --last          # 当前工具在此项目的最近对话
 ```
@@ -43,6 +45,26 @@ Claude / Cursor 插件带有 DeepWiki 与锁定版本的隔离 Playwright MCP。
 
 `resume` 沿用原对话的上下文，不注入新任务或再次执行目录探索；旧的非 Workstyle 会话可能没有工作规则。Claude 恢复已有会话也可能沿用系统提示快照。更新共享规则后应新开会话，用 `continue` 从项目文件接手。CLI 内部上下文、权限模式及工具能力仍有差异，统一工作规则不保证模型输出完全相同。
 
+## 持续推进的执行边界
+
+交互模式只启动一次 CLI。目标选择、优先级、阶段复核和停止条件见[持续推进指引](skills/workstyle-task/references/drive.md)。`--rounds N` 显式选择有上限的前台多轮模式，必须提供 `--request`。使用示例见[快速入门](../QUICKSTART.md#持续推进一个目标)。
+
+| CLI | 交互式 drive | 前台多轮 |
+| --- | --- | --- |
+| Codex | 本机测试中启动参数里的 `/goal` 被当作普通文本。指令要求在目标明确且可用时调用 [create_goal](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/ext/goal/src/extension.rs)，不可用时说明限制 | `codex exec --profile workstyle --cd …`，保留原有 Git 和权限要求 |
+| Claude Code | 以 [`/goal`](https://code.claude.com/docs/en/goal) 开始请求。连同指令计入 4000 个 UTF-16 码元，超长会报错 | `--print`。此模式及标准输出非终端时会跳过目录信任对话，只在已信任目录运行 |
+| Cursor Agent | 将 [`/goal`](https://cursor.com/changelog/08-19-26) 放在工作规则和请求之前，取决于客户端是否支持 | `--print`，沿用当前权限和工作区设置 |
+
+多轮模式每轮独立启动。启动器保留原始请求和本项目路径，不拼入任务记录或对话历史。仅在 CLI 成功退出、最后一行单独给出 `WORKSTYLE_NEXT`，且下列条件满足时继续。
+
+1. 对照调用前后的任务文件头，恰有一项主线或状态改变，后续轮次仍是同一文件。只读取当前目录 `.workstyle/tasks/` 下普通 Markdown 文件的前 2048 字节。链接目录会报错。
+2. 状态为 `in_progress`，主线中的目标、当前、下一步各有一条非空顶层记录。目标文字保持一致，当前进展与本次执行中已出现的文字不同。仅更新日期无法续跑。
+3. 仍有剩余轮次。模型需核对用户指令、原始材料和实际交付，负责识别暂停、授权范围和真实进展。启动器只能检查字段及退出结果。
+
+同一记录标为 `complete` 并返回 `WORKSTYLE_DONE` 才报告完成。只读请求用 `WORKSTYLE_READ_ONLY_DONE`，要求首次调用且未观察到任务状态或主线改变。这个检查不能证明文件系统未发生写入。暂停、阻塞、相互冲突的标记、无法确认的结果或 CLI 失败均不会触发重试。
+
+启动器用目录文件描述符上的 `flock` 防止同目录的重复 drive。需要文件系统支持这种锁。交互模式由 CLI 接管终端，启动器全程持锁。多轮模式下 Ctrl+C、TERM 或 HUP 会转发给当前进程组，三秒后仍未退出会强制结束。强杀启动器会释放锁，子进程可能仍在运行。外部服务、已分离的子进程和远程作业需另行确认状态。原生历史、模型用量、审批方式和客户端持有的凭据由对应 CLI 管理。
+
 ## Claude 浏览器工具名与 400 错误
 
 Claude 会把插件名、服务名和工具名[组合成完整名称](https://code.claude.com/docs/en/mcp#plugin-provided-mcp-servers)。旧服务名 `workstyle_browser` 使 `browser_console_messages` 和 `browser_network_requests` 的全名达到 65 字符，超过部分网关的 64 字符限制，可能触发 `400 unsupported_messages_request`。直接截断会让 `browser_network_request` 和 `browser_network_requests` 重名。
@@ -65,13 +87,15 @@ llm-work --harness claude doctor --mcp
 
 ```text
 settings.json             # 默认 CLI，llm-work use 修改
-installs/<cli>.json        # 源仓库、bin 目录、受管插件逐文件哈希与权限
+installs/<cli>.json        # 源仓库、bin 目录、受管插件逐文件哈希与权限、原安装选项
 plugins/claude/            # Claude 原生插件快照
 plugins/cursor/            # Cursor 原生插件快照
 backups/                  # 更新前的插件副本
 ```
 
-插件在安装时生成。修改仓库后运行所选 CLI 的 `bootstrap.py --update` 再开新会话。
+插件在安装时生成。用 `llm-work update` 从上游快进并刷新已登记的适配，或用 `llm-work update --no-pull` 应用当前源码，再开新会话。可用 `--harness` 限定一个工具，兼容入口 `codex-work update` 只更新 Codex 适配。
+
+安装记录的 `options` 保存精简模式、自定义浏览器路径及 Codex 的配置目录。依赖跳过、系统包安装和联网 MCP 测试均为单次选项。旧记录和仅登记入口的 Codex 安装缺少这些信息时，按[更新说明](../QUICKSTART.md#更新已有机器)重新运行一次带原选项的安装器。
 安装器保护同名文件、其他克隆的安装、本地修改和符号链接；遇到冲突先停下，保留现有文件。
 共享 `llm-work` 链接由安装记录管理，卸载一种适配时仍为其他已登记的 CLI 保留。
 旧版受管 `workstyle` 链接在成功安装新入口后移除；最后一种适配卸载时也会清理本仓库遗留的旧链接。入口迁移失败会恢复原来的安装状态与链接，其他来源的同名文件保持原样。

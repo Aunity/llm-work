@@ -33,6 +33,27 @@ class LocalFocusTests(unittest.TestCase):
         return {p: (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
                 for p in self.project.rglob("*")}
 
+    def test_header_aliases_and_validation_are_private(self):
+        self.tasks.mkdir(parents=True)
+        (self.tasks / "a.md").write_text("Status: completed\n## 主线\n- 当前：PRIVATE")
+        record = self.tasks / "b.md"
+        record.write_text("Status: in-progress\n## 主线\n* **当前**：核查\n* 下一步：比对\n")
+        out = self.launch("focus", "--local").stdout
+        for part in ("已完成 1", "核查", "比对"):
+            self.assertIn(part, out)
+        self.assertNotIn("PRIVATE", out)
+        self.launch("focus", "--local", "--check", "b.md")
+        record.write_text("Status: in_progress\n## 主线\n- 12 月：PRIVATE\n- 当前：PRIVATE")
+        before = self.snapshot()
+        out = self.launch("focus", "--local").stdout
+        self.assertIn("格式", out)
+        self.assertNotIn("PRIVATE", out)
+        for name in ("b.md", "../b.md", str(record), "missing.md"):
+            bad = self.launch("focus", "--local", "--check", name, check=False)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertNotIn("PRIVATE", bad.stderr + bad.stdout)
+        self.assertEqual(before, self.snapshot())
+
     def test_empty_without_cli_or_settings(self):
         for legacy in (False, True):
             output = self.launch("focus", "--local", legacy=legacy).stdout

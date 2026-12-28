@@ -2,7 +2,7 @@
 
 在 Codex CLI、Claude Code 和 Cursor Agent CLI 之间复用工作规则、技能和项目任务记录。进入项目文件夹，运行 `llm-work`，即可先了解目录、再安排工作；工具可以切换，项目进度保留在文件里。
 
-**当前为 v1.1.0-beta.1 试用版。** 请按[试用与回退说明](docs/releases/v1.1.0-beta.1.md)检出对应标签。下方常规克隆命令默认取得 `main`。
+**本分支新增 `version`、`update` 和 `drive`。** 已发布的 [v1.1.0-beta.1 试用版](docs/releases/v1.1.0-beta.1.md)不含这些命令。下方常规克隆命令默认取得 `main`。
 
 项目起源于 Codex 工作方法调研，目标是提高复杂任务的思考、执行、验证和完成质量，支持跨会话恢复、科研与学习。Token 消耗不作为筛选标准。
 
@@ -38,9 +38,13 @@ llm-work
 ```bash
 llm-work use claude     # 或 codex、cursor
 llm-work               # 在当前项目开始
+llm-work version       # 查看启动器版本和 Git 提交
+llm-work update --dry-run  # 在本地预览要更新的安装
 ```
 
 想跨会话接着做，用 `llm-work continue`。新会话会对照项目交接材料、任务记录和现有文件。只有一项明确可做的工作时直接接续，有多项可选时先让你选。子任务都已完成时，还会检查项目是否在等材料或决定。也可以[指定接手范围](QUICKSTART.md#工作学习与恢复)。
+
+希望 AI 持续推进同一个交付目标时，用 `llm-work drive --request "修复导出，验证行数和空表，只改本地文件"`。它会在每个阶段核对最初的验收要求，常规步骤自行决定。有明确轮次上限的前台执行和停止条件见[持续推进一个目标](QUICKSTART.md#持续推进一个目标)。
 
 恢复当前 CLI 的原对话用 `llm-work resume`。临时切换用 `llm-work --harness cursor`，不改变默认选择。指定目录用 `llm-work -C /path/to/project`。启动规则集中维护在[项目交接指令](workflow/startup.md)。
 
@@ -68,17 +72,19 @@ MCP 为 CLI 提供额外工具，例如 DeepWiki 的仓库资料和 Playwright �
 
 ## 新机器部署
 
-在准备好 Python、Node.js 和所选 CLI 的 Linux / WSL2 环境中：
+在准备好 Git、Python、Node.js 和所选 CLI 的 Linux / WSL2 环境中，将仓库放在长期保留的目录。启动器和技能链接会用到它。
 
 ```bash
-git clone https://github.com/Aunity/llm-work.git llm-work
-cd llm-work
+git clone https://github.com/Aunity/llm-work.git "$HOME/.local/share/llm-work-src"
+cd "$HOME/.local/share/llm-work-src"
 python3 workflow/bootstrap.py --harness claude
 export PATH="$HOME/.local/bin:$PATH"
 llm-work -C /path/to/project
 ```
 
-`--harness` 可选 `codex`、`claude`、`cursor`、`all`；省略时保持原来的 Codex 安装方式。只安装所选工具的适配，不要求机器上同时装三种 CLI。版本与适配边界见 [CLI 接入说明](workflow/HARNESSES.md)，部署、更新与回退见 [快速开始](QUICKSTART.md)。登录和模型配置由各 CLI 自己管理。
+`--harness` 可选 `codex`、`claude`、`cursor`、`all`。省略时默认 Codex。只安装所选工具的适配，不要求机器上同时装三种 CLI。版本与适配边界见 [CLI 接入说明](workflow/HARNESSES.md)，部署与回退见 [快速开始](QUICKSTART.md)。登录和模型配置由各 CLI 自己管理。
+
+使用本版安装后，可从任意项目运行 `llm-work update`。它只快进启动器仓库的当前分支，按原选项刷新已登记的工具。用 `llm-work update --harness claude` 只刷新一个适配。旧版安装需先在原克隆目录[登记一次安装选项](QUICKSTART.md#更新已有机器)。
 
 ## 持续迭代
 
@@ -87,7 +93,7 @@ python3 -m unittest discover -s tests -v
 git diff --check
 ```
 
-用功能分支修改，检查通过后提交；其他机器拉取同一版本后运行 `python3 workflow/bootstrap.py --harness claude --update`（替换为所用 CLI）。详细约定见 [维护指南](CONTRIBUTING.md)，第三方内容见 [来源与许可证](THIRD_PARTY_NOTICES.md)。
+用功能分支修改，检查通过后提交。已手动切换到指定版本的机器可用 `llm-work update --no-pull` 应用当前源码。详细约定见 [维护指南](CONTRIBUTING.md)，第三方内容见 [来源与许可证](THIRD_PARTY_NOTICES.md)。
 
 本次 Linux 上的全新克隆部署、自动化测试和真实 MCP 操作结果见 [验收记录](workflow/VALIDATION.md)，其中注明实际验证与未验证范围。
 

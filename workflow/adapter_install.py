@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-from harnesses import HARNESSES, ROOT, executable, load_json, plugin_path, workstyle_home
+from harnesses import HARNESSES, ROOT, WORKSTYLE_VERSION, executable, load_json, plugin_path, workstyle_home
 from install import SKILLS, atomic_write, profile_text
 
 
@@ -100,7 +100,7 @@ def render_plugin(harness, browser=None, workflow_only=False):
     if not workflow_only:
         rules += "\n" + (ROOT / "baseline/AGENTS.md").read_text(encoding="utf-8")
     put("rules.md", rules)
-    manifest = {"name": "workstyle", "version": "1.1.0-beta.1", "description": "Project-oriented work, learning and task handoff across terminal CLIs",
+    manifest = {"name": "workstyle", "version": WORKSTYLE_VERSION, "description": "Project-oriented work, learning and task handoff across terminal CLIs",
                 "author": {"name": "Workstyle contributors"}}
     if harness == "cursor":
         put("rules/workstyle.mdc", "---\ndescription: Workstyle task execution and project handoff\nalwaysApply: true\n---\n\n" + rules)
@@ -133,7 +133,7 @@ def verify_installation(home, harness):
     return state
 
 
-def install_adapter(home, harness, bindir, rendered=None, update=False, uninstall=False):
+def install_adapter(home, harness, bindir, rendered=None, update=False, uninstall=False, *, options=None):
     safe_home(home)
     for directory in (home, bindir):
         for path in (directory, *directory.parents):
@@ -227,8 +227,14 @@ def install_adapter(home, harness, bindir, rendered=None, update=False, uninstal
         if not (home / "settings.json").exists():
             save_selection(home, harness)
             settings_created = True
-        atomic_write(state_path, json_bytes({"root": str(ROOT), "harness": harness, "bin_dir": str(bindir),
-                                           "files": fingerprints(rendered or {})}))
+        metadata = {"root": str(ROOT), "harness": harness, "bin_dir": str(bindir),
+                    "files": fingerprints(rendered or {})}
+        # A launcher-only Codex registration must not change a prior bootstrap's scope.
+        if options is None and harness == "codex":
+            options = state.get("options")
+        if options is not None:
+            metadata["options"] = options
+        atomic_write(state_path, json_bytes(metadata))
         state_written = True
         if legacy_target is not None:
             legacy_link.unlink()
@@ -309,6 +315,7 @@ def main():
     parser.add_argument("--harness", choices=HARNESSES, required=True)
     parser.add_argument("--workstyle-home", type=Path, default=workstyle_home())
     parser.add_argument("--bin-dir", type=Path, default=Path.home() / ".local/bin")
+    parser.add_argument("--codex-home", type=Path, help="record the Codex profile directory used by bootstrap")
     parser.add_argument("--browser-executable", type=Path)
     parser.add_argument("--workflow-only", action="store_true")
     actions = parser.add_mutually_exclusive_group()
@@ -324,7 +331,15 @@ def main():
         return check_adapter(home, args.harness, args.mcp)
     rendered = None if args.uninstall or args.harness == "codex" else render_plugin(
         args.harness, args.browser_executable, args.workflow_only)
-    install_adapter(home, args.harness, args.bin_dir.expanduser().resolve(), rendered, args.update, args.uninstall)
+    options = None
+    if args.harness != "codex" or args.codex_home is not None:
+        options = {"workflow_only": args.workflow_only,
+                   "browser_executable": (str(args.browser_executable.expanduser().resolve())
+                                          if args.browser_executable else None)}
+        if args.harness == "codex":
+            options["codex_home"] = str(args.codex_home.expanduser().resolve())
+    install_adapter(home, args.harness, args.bin_dir.expanduser().resolve(), rendered, args.update, args.uninstall,
+                    options=options)
     return 0
 
 

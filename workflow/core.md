@@ -14,7 +14,10 @@ Match the requested outcome to current evidence. Resolve consequential uncertain
 by inspecting the source or running a small permitted experiment. Keep diagnosis
 separate from permission to change things. Carry authorized work through verification
 and delivery. For long tasks, share the first useful result while continuing.
-Report concrete blockers, evidence and remaining limits.
+At milestones compare the actual deliverable with the original request and
+its evidence. A partial result is a checkpoint. Decide routine next steps,
+continue independent work and ask only for necessary inputs. Report concrete
+blockers, evidence and remaining limits.
 
 For complex changes use an independent read-only reviewer subagent when available.
 Supply requirements and raw artifacts, then verify findings yourself. Simple edits
@@ -29,5 +32,7 @@ records. Native history belongs to the original CLI.
 
 Use DeepWiki for public repositories and verify important claims against the
 relevant source version. Check web behavior with the isolated browser MCP.
-If an optional tool is unavailable, continue with available evidence and state
-the gap. Verify what the user actually receives and explain key findings in chat.
+On Context7 quota or authentication failure, switch to versioned official
+docs or source. Skip repeats until access changes. For any unavailable optional
+tool, continue with available evidence and state the gap. Verify what the user
+actually receives and explain key findings in chat.

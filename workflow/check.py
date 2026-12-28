@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Check installation; optionally exercise both MCPs without an LLM request."""
+"""Check installation; optionally exercise configured MCPs without an LLM request."""
 import argparse
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -10,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 
 try:
@@ -26,18 +28,24 @@ def result_text(result):
     return "\n".join(item.get("text", "") for item in result.get("content", []))
 
 
-def check_deepwiki(config):
+def http_mcp(url):
     session = None
 
-    def rpc(method, params, request_id):
+    def send(method, params=None, request_id=None):
         nonlocal session
-        payload = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+        payload = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            payload["params"] = params
+        if request_id is not None:
+            payload["id"] = request_id
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
         if session:
             headers["Mcp-Session-Id"] = session
-        request = urllib.request.Request(config["url"], json.dumps(payload).encode(), headers=headers)
-        with urllib.request.urlopen(request, timeout=35) as response:
+        request = urllib.request.Request(url, json.dumps(payload).encode(), headers=headers)
+        with urllib.request.urlopen(request, timeout=40) as response:
             session = response.headers.get("Mcp-Session-Id", session)
+            if request_id is None:
+                return
             if "text/event-stream" in response.headers.get("Content-Type", ""):
                 for line in response:
                     if line.startswith(b"data:"):
@@ -45,23 +53,87 @@ def check_deepwiki(config):
                         if value.get("id") == request_id:
                             break
                 else:
-                    raise RuntimeError("MCP stream ended without the requested response")
+                    raise RuntimeError("MCP stream ended without the response")
             else:
                 value = json.load(response)
         if "error" in value:
             raise RuntimeError(str(value["error"]))
         return value["result"]
 
-    rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
-                       "clientInfo": {"name": "workstyle-check", "version": "1.0"}}, 1)
-    # HTTP sessions that require an initialized notification receive it before calls.
-    payload = {"jsonrpc": "2.0", "method": "notifications/initialized"}
-    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-    if session:
-        headers["Mcp-Session-Id"] = session
-    request = urllib.request.Request(config["url"], json.dumps(payload).encode(), headers=headers)
-    with urllib.request.urlopen(request, timeout=35):
-        pass
+    send("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
+                        "clientInfo": {"name": "workstyle-check", "version": "1.0"}}, 1)
+    send("notifications/initialized")
+    return send
+
+
+CONTEXT7_URL = "https://mcp.context7.com/mcp"
+
+
+def context7_failure(message, code=None):
+    # Never return server text, headers, URLs or exception strings in the report.
+    text = message.lower()
+    if "quota" in text or "monthly limit" in text:
+        return "quota_exhausted"
+    if code in (401, 403) or any(word in text for word in ("unauthorized", "invalid api key", "forbidden")):
+        return "authentication"
+    if code == 429 or "rate limit" in text or "too many requests" in text:
+        return "rate_limited"
+    return None
+
+
+def context7_report(config, probe=False):
+    if config is None:
+        return {"status": "skipped", "reason": "not_configured"}
+    if not isinstance(config, dict):
+        return {"status": "degraded", "reason": "invalid_config"}
+    if config.get("enabled") is False:
+        return {"status": "skipped", "reason": "disabled"}
+    if config.get("url") != CONTEXT7_URL or "command" in config:
+        return {"status": "skipped", "reason": "custom_endpoint"}
+    scope = {"scope": "anonymous"}
+    if not probe:
+        return {**scope, "status": "not_checked"}
+    try:
+        send = http_mcp(CONTEXT7_URL)
+        names = {tool["name"] for tool in send("tools/list", {}, 2)["tools"]}
+        if not {"resolve-library-id", "query-docs"}.issubset(names):
+            return {**scope, "status": "degraded", "reason": "missing_tools"}
+        for index, (name, args, expected) in enumerate((
+            ("resolve-library-id", {"libraryName": "requests", "query": "Python Requests HTTP GET timeout parameter"},
+             "/psf/requests"),
+            ("query-docs", {"libraryId": "/psf/requests", "query": "How do I set a timeout for requests.get in Python?"},
+             "timeout")
+        ), 3):
+            result = send("tools/call", {"name": name, "arguments": args}, index)
+            output = result_text(result)
+            reason = context7_failure(output)
+            if reason or expected not in output.lower():
+                return {**scope, "status": "degraded", "reason": reason or "unexpected_result"}
+        return {**scope, "status": "pass", "sample_library": "/psf/requests",
+                "library_resolved": True, "documentation_received": True}
+    except urllib.error.HTTPError as error:
+        reason = context7_failure("", error.code) or "http_error"
+    except OSError:
+        reason = "network"
+    except (HTTPException, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as error:
+        reason = context7_failure(str(error)) or "protocol_error"
+    return {**scope, "status": "degraded", "reason": reason}
+
+
+def profile_context7(home, config, probe):
+    servers = config.get("mcp_servers", {})
+    if "context7" in servers:
+        return context7_report(servers["context7"], probe)
+    base = home / "config.toml"
+    try:
+        ordinary = tomllib.loads(base.read_text()) if base.is_file() else {}
+        return context7_report(ordinary.get("mcp_servers", {}).get("context7"), probe)
+    except (OSError, ValueError, AttributeError):
+        return {"status": "degraded", "reason": "invalid_config"}
+
+
+def check_deepwiki(config):
+    rpc = http_mcp(config["url"])
     tools = rpc("tools/list", {}, 2)["tools"]
     names = [tool["name"] for tool in tools]
     if "read_wiki_structure" not in names:
@@ -159,7 +231,8 @@ def check_browser(config, *, include_tools=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mcp", action="store_true", help="exercise DeepWiki and a temporary local browser page")
+    parser.add_argument("--mcp", action="store_true", help="exercise DeepWiki, the browser and configured public Context7")
+    parser.add_argument("--skip-context7", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--profile-file", type=Path)
     parser.add_argument("--codex-home", type=Path,
                         default=Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))))
@@ -177,6 +250,8 @@ def main():
         raise RuntimeError("Browser MCP package, Node or Chromium is missing")
     report = {"checked_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               "profile": str(profile), "installed_skills": 5, "static_checks": "pass"}
+    if not args.skip_context7:
+        report["context7"] = profile_context7(home, config, args.mcp)
     if args.mcp:
         for name, check in [("workstyle_deepwiki", check_deepwiki), ("workstyle_browser", check_browser)]:
             try:

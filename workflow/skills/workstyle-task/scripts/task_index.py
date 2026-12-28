@@ -6,13 +6,14 @@ import re
 import sys
 
 DIRECTORY = Path(".workstyle/tasks")
-HEADER = re.compile(r"(?:Status|状态)\s*[:：]\s*(in_progress|blocked|paused|complete|superseded)",
+HEADER = re.compile(r"(?:Status|状态)\s*[:：]\s*(in[_-]progress|blocked|paused|completed?|superseded)",
                     re.IGNORECASE | re.ASCII)
+ALIASES = {"in-progress": "in_progress", "completed": "complete"}
 HEADER_BYTES = 2048
 OPEN = {"in_progress": "进行中", "blocked": "受阻", "paused": "已暂停"}
 FIELD = re.compile(
-    r" *- (?:目标|当前|支线|返回|下一步|假设|待定|暂存|阻塞|Goal|Current|Branch|Return|Next|"
-    r"Assumption|Open|Later|Blocker)[:：].+", re.IGNORECASE | re.ASCII)
+    r"( *)(?:-|\*) (\*\*|)(目标|当前|支线|返回|下一步|假设|待定|暂存|阻塞|Goal|Current|Branch|Return|Next|"
+    r"Assumption|Open|Later|Blocker)\2([:：])(.*\S.*)", re.IGNORECASE | re.ASCII)
 
 
 def header_lines(path):
@@ -28,12 +29,22 @@ def header_lines(path):
 
 def status(lines):
     # Reports can quote task records or show a template further down the page.
+    state = None
     for line in lines:
         if not line.strip() or line.startswith("# "):
             continue
+        if state and line.startswith("Updated UTC:"):
+            continue
         match = HEADER.fullmatch(line.strip())
-        return match[1].lower() if match else "unclassified"
-    return "unclassified"
+        if state:
+            if re.match(r"(?:Status|状态)\s*[:：]", line.strip(), re.IGNORECASE | re.ASCII):
+                return "unclassified"
+            break
+        if not match:
+            return "unclassified"
+        value = match[1].lower()
+        state = ALIASES.get(value, value)
+    return state or "unclassified"
 
 
 def focus_lines(lines):
@@ -46,9 +57,10 @@ def focus_lines(lines):
                 break
             continue
         if inside:
-            if not FIELD.fullmatch(line):
+            field = FIELD.fullmatch(line)
+            if not field or not field[5].strip():
                 break
-            entries.append(line)
+            entries.append(f"{field[1]}- {field[3]}{field[4]}{field[5]}")
         elif line.rstrip() in ("## 主线", "## Focus"):
             inside = True
         elif not (line.startswith(("# ", "Updated UTC:")) or HEADER.fullmatch(line.strip())):
@@ -56,9 +68,26 @@ def focus_lines(lines):
     return entries
 
 
-def task_index(previews=None):
+def check_directory():
     if DIRECTORY.parent.is_symlink() or DIRECTORY.is_symlink():
         raise ValueError("Task index skipped a symlinked .workstyle or tasks directory")
+
+
+def check_record(name):
+    check_directory()
+    if Path(name).name != name or Path(name).suffix != ".md":
+        raise ValueError("请指定 .workstyle/tasks 下的单个 Markdown 文件名")
+    lines = header_lines(DIRECTORY / name)
+    state = status(lines)
+    if state == "unclassified":
+        raise ValueError("无法识别 Status，请在标题后的第一行标明任务状态")
+    if state in OPEN and not focus_lines(lines):
+        raise ValueError("主线格式未识别，请在文件头 ## 主线 下使用连续的「- 当前：…」等条目")
+    print("文件头可识别 · " + state)
+
+
+def task_index(previews=None):
+    check_directory()
     groups = {key: [] for key in (*OPEN, "complete", "superseded", "unclassified")}
     skipped = 0
     if DIRECTORY.exists():
@@ -86,7 +115,7 @@ def task_index(previews=None):
 
 
 def display(name, entries):
-    for line in [name, *entries]:
+    for line in [name, *(entries or ["未识别主线格式，参见 workstyle-task 的 task-record.md"])]:
         print("".join(c if c.isprintable() else "?" for c in line))
 
 
@@ -113,10 +142,14 @@ def show_focus():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--focus", action="store_true", help="display saved focus sections instead of a JSON index")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--focus", action="store_true", help="display saved focus sections instead of a JSON index")
+    mode.add_argument("--check", metavar="NAME", help="check one task header without printing its contents")
     args = parser.parse_args()
     try:
-        if args.focus:
+        if args.check is not None:
+            check_record(args.check)
+        elif args.focus:
             show_focus()
         else:
             print(json.dumps(task_index(), ensure_ascii=False, indent=2))

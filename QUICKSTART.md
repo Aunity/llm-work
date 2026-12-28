@@ -1,12 +1,15 @@
 # LLM Work 部署与使用
 
-安装、检查与更新命令在本仓库根目录执行；日常使用在各自项目文件夹执行。克隆路径可任意选择；配置由当前路径生成，不绑定原作者机器。
+首次安装和直接调用 Python 脚本时进入本仓库根目录。安装后，在任意目录都能用 `llm-work version` 查看版本，用 `llm-work update` 更新安装。日常工作在各自项目文件夹进行。
+
+本分支含新增命令。普通克隆默认取得 `main`，使用前确认所选版本已经包含这些命令。已发布的 `v1.1.0-beta.1` 不含这些命令。
 
 ## 前置条件
 
 | 项目 | 要求 |
 | --- | --- |
 | 系统 | 优先支持 Linux / WSL2；macOS 使用 Playwright 的平台路径解析，但尚未实机验收；Windows 原生未支持 |
+| Git | 克隆和跟随上游更新时使用。仅从本地源码安装或查询基础版本号时可省略 |
 | Python | 3.10+；推荐 3.11+，自带 `tomllib` |
 | Node.js / npm | Node 20+；本次使用 Node 22；锁定的 Playwright 要求 Node 20+ |
 | 所选 CLI | Codex 0.134.0+；或支持本地插件的 Claude Code / Cursor Agent CLI，安装器检查所需接口 |
@@ -18,9 +21,11 @@ Python 3.10 需要 `tomli`。在自己的 Python 环境安装 `python3 -m pip in
 
 ## 首次部署
 
+把源码放在长期保留的独立目录。下方路径可替换，程序将从安装时的路径生成链接。已有安装沿用原目录。
+
 ```bash
-git clone https://github.com/Aunity/llm-work.git llm-work
-cd llm-work
+git clone https://github.com/Aunity/llm-work.git "$HOME/.local/share/llm-work-src"
+cd "$HOME/.local/share/llm-work-src"
 python3 workflow/bootstrap.py --harness claude
 export PATH="$HOME/.local/bin:$PATH"
 llm-work doctor
@@ -69,10 +74,14 @@ llm-work
 | 场景 | 命令 |
 | --- | --- |
 | 自动了解当前目录并交接 | `llm-work` |
+| 查看启动器版本 | `llm-work --version` 或 `llm-work version` |
+| 预览或更新已安装的工具 | `llm-work update --dry-run` 或 `llm-work update` |
 | 选择以后默认使用的 CLI | `llm-work use claude`（或 `codex`、`cursor`） |
 | 仅本次切换 CLI | `llm-work --harness cursor` |
 | 选择当前项目的原对话继续 | `llm-work resume` |
 | 从其他位置打开指定项目 | `llm-work -C /path/to/project` |
+
+`--version` 可简写为 `-V` 或 `-v`，无需登录或启动模型。能读取启动器仓库的 Git 信息时，括号内显示提交短号。`-dirty` 表示已跟踪文件有未提交改动。没有 Git 信息时只显示基础版本号。这里显示启动器源码版本，已安装插件的检查请用 `llm-work doctor`。
 
 默认项目始终是运行命令时的当前目录，不会自动改成 Workstyle 配置仓库或父目录。`-C`（长名称 `--project`）也适用于其他子命令，例如 `llm-work resume -C /path/to/project`。目标目录必须已存在。
 
@@ -92,6 +101,8 @@ llm-work
 | 只在本地看主线摘要 | `llm-work focus --local` |
 | 在新会话中按项目进展接手 | `llm-work continue` |
 | 指定要接手的工作 | `llm-work continue --request "继续导出，核对行数"` |
+| 持续推进一个明确目标 | `llm-work drive --request "修复导出，核对正常表和空表，只改本地"` |
+| 不调用模型，查看本目录的占用情况和记录 | `llm-work drive --status` |
 | 仅查原因 | `llm-work --request "只读排查导出失败的原因"` |
 | 直接安排修复 | `llm-work --request "复现导出失败，修复并验证"` |
 | 启动时提供学习主题 | `llm-work learn --request "学习主题"` |
@@ -117,6 +128,30 @@ teach 与 retro 保留上游的显式调用策略，通过 `learn` / `retro` 入
 原来的 `codex-work` 命令仍可用，始终选择 Codex。旧格式 `codex-work work PROJECT [REQUEST]` 与 `continue/learn/retro PROJECT [REQUEST]` 继续兼容。旧格式中第一个位置参数仍是项目目录；使用新格式时，任务或主题通过 `--request` 提供，避免把文字误当成目录。`-C` 不能与旧位置目录同时指定。只给 `work` 或 `learn` 而不给请求时，也先自动了解目录再等待具体任务或学习主题。
 
 任务记录与个人学习材料默认不纳入本配置仓库。跨机器继续同一任务时，另外同步目标项目的记录和所需产物；迁移配置本身不会迁移历史对话。
+
+## 持续推进一个目标
+
+此功能在开发分支中。先明确成果、验收方式和边界。推荐从交互模式开始。
+
+```bash
+llm-work drive --request "修复 CSV 导出，核对正常表、空表和中文列名。只改本地代码和测试，不发布。"
+llm-work drive --status
+```
+
+第二条可以在另一个终端执行。它只看当前目录的锁和保存的主线。锁占用表示这个目录已有 `drive` 在运行，无法判断模型是否在等待权限。普通 CLI、其他目录和原生定时任务不受这把锁约束。
+
+`drive` 把阶段成果作为进度汇报。遇到常规技术选择，自行决定并验证。某一步需要你的输入时，先做无依赖的部分。交付通过验收、你要求停下、到达限制或确实没有可推进的步骤时结束。已有暂停需要你明确要求恢复。不提供 `--request` 时，只有一项已确认且获授权的目标才能继续。普通启动、`focus`、`continue` 均不会自动切到此模式。
+
+交互模式尝试使用 CLI 的原生目标能力，可用性取决于版本、模型和客户端设置。原生目标未建立时，可能在当前对话回合结束后等待输入。需要明确限制调用次数时，在**已信任的项目目录**运行前台多轮模式。
+
+```bash
+llm-work drive --rounds 3 --request "在本地修复 CSV 导出。验证正常表、空表和中文列名，不提交、不发布。"
+```
+
+- 每次启动都携带原请求，请写明完整目标。第一轮计入上限，每轮都会消耗所选 CLI 的模型额度。轮数不限制单轮耗时和费用。Claude 非交互模式会跳过工作区信任对话，配置校验失败也可能被忽略。三端的权限行为见 [CLI 接入说明](workflow/HARNESSES.md#持续推进的执行边界)。
+- 只有模型明确请求继续，且同一任务留下新的进展和可做的下一步，才会再启动一次。缺少记录、状态冲突、目标变化、进展文字重复或 CLI 出错都会停。只读工作在一次调用中结束，不为续跑创建记录。始终需要模型验证实际交付物。
+- 每轮显示回复、累计轮数、耗时与 CLI 退出码。前台可用 Ctrl+C 中止。退出码 `0` 表示收到符合协议的完成报告，`3` 表示达到上限或未确认完成。参数错误返回 `2`，CLI 自身的非零退出码原样传递。详情以终端输出为准。排除阻塞后可用 `continue` 或新的 `drive --request` 接手。
+- 不会自动授权、安排下次启动、常驻后台或另存对话。CLI 自己的会话保存策略继续生效。`--dry-run` 可查看首轮参数，其中含用户请求，避免放入秘密信息。
 
 ## 整理思路与回到主线
 
@@ -147,7 +182,7 @@ llm-work focus -C /path/to/project
 llm-work focus --local -C /path/to/project
 ```
 
-本地查看只需本仓库入口和 Python。它显示可选的 `.workstyle/GOAL.md` 和未结束任务中的主线摘要，不读取个人 CLI 配置，不运行目标项目，不核验文件进度。不可与 `--request` 或 `--harness` 合用。旧记录无需迁移，缺少摘要时只列状态和文件名。
+本地查看只需本仓库入口和 Python。它显示可选的 `.workstyle/GOAL.md` 和未结束任务中的主线摘要，不读取个人 CLI 配置，不运行目标项目，不核验文件进度。不可与 `--request` 或 `--harness` 合用。旧记录无需迁移。缺少可识别的摘要会提示格式。用 `llm-work focus --local --check 任务名.md` 检查单个记录的文件头，只接受 `.workstyle/tasks/` 下的文件名，不打印内容或重写记录。
 
 在允许记录的复杂工作中，AI 按需在[原任务记录](workflow/skills/workstyle-task/references/task-record.md)开头维护类似下面的内容。项目已有目标说明时沿用原文。多个任务需要共用目标且缺少现成入口时，才考虑单独的 `.workstyle/GOAL.md`。
 
@@ -176,7 +211,9 @@ python3 workflow/check.py
 python3 baseline/check.py --mcp --codex
 ```
 
-单元测试使用临时目录与惰性运行时替身，无需 Node、浏览器、Codex 登录或网络。`doctor --mcp` 会真实访问 DeepWiki、启动隔离浏览器、打开临时本地页面并验证交互；最后一条还检查 Context7 和普通 Codex 的技能发现。`--codex` 使用本次 CLI 提供的 `debug prompt-input`，其他版本以实际帮助为准。这些诊断不会提交模型推理请求。
+单元测试使用临时目录与惰性运行时替身，无需 Node、浏览器、Codex 登录或网络。`doctor --mcp` 会真实访问 DeepWiki、启动隔离浏览器、打开临时本地页面并验证交互。`--codex` 使用本次 CLI 提供的 `debug prompt-input` 检查普通 Codex 的技能发现，其他版本以实际帮助为准。这些诊断不会提交模型推理请求。
+
+Codex 的 `doctor` 只看 Context7 配置。显式加 `--mcp` 或运行 `baseline/check.py --mcp` 时，会对已启用的官方端点做匿名样例查询，可能消耗匿名额度。未配置、禁用或自定义端点会跳过。结果只代表匿名访问能力，无需提供个人密钥。可选服务异常标为 `degraded`，不会单独使整次检查失败。遇到 `quota_exhausted` 或 `authentication` 时，优先切到对应版本的官方文档或源码，等访问条件变化后再试。
 
 Codex 检查器支持 `--codex-home /path/to/codex`，即时报告写入 `workflow/check-results.json` 与 `baseline/check-results.json`，不提交 Git。Claude / Cursor 的 doctor 检查原生接口和插件完整性；Claude 另执行原生插件验证，MCP 检查报告打印到终端。MCP 接通不等于真实业务任务已验收。
 
@@ -184,16 +221,41 @@ Claude 使用浏览器工具时遇到 `400 unsupported_messages_request`，可�
 
 ## 更新已有机器
 
-在工作区干净且已经配置远端时：
+本版安装会分别保存各个工具的安装选项。可以在业务项目中直接运行以下命令。
 
 ```bash
-git pull --ff-only
-python3 workflow/bootstrap.py --harness claude --update
-python3 -m unittest discover -s tests -v
-llm-work --harness claude doctor --mcp
+llm-work version
+llm-work update --dry-run
+llm-work update
+llm-work doctor
 ```
 
-两条命令中的 `claude` 都替换为所用 CLI。多工具安装可用 `--harness all` 一起更新，再分别指定各 CLI 运行 `doctor`。沿用原安装的 `--workflow-only` 和自定义路径选项。依赖和浏览器已按锁文件准备好时可加 `--skip-deps`。`--update` 仅替换上次安装后未被本地修改的插件或 Codex 受管配置。用户的其他模型配置、provider 和其他 MCP 保留。
+默认只在启动器所属的克隆目录获取当前分支已配置的上游分支，并执行快进。确认信任该上游后使用，更新会运行新版本的安装器。不会切换分支、推送、自动暂存个人改动或修改调用命令的业务仓库。没有上游、固定在标签、存在本地改动（包括未忽略的新文件）、本地领先或分叉时会停止。
+
+随后按原选项逐个运行 `workflow/bootstrap.py --update` 并检查。默认覆盖当前 `WORKSTYLE_HOME` 中本仓库已登记的所有适配，保留默认工具、各自的精简模式、自定义浏览器、命令目录和 Codex 配置目录。自定义 `WORKSTYLE_HOME` 时仍需设置该环境变量。不会新增其他 CLI 或更新 CLI 本身。
+
+| 场景 | 命令与行为 |
+| --- | --- |
+| 只预览 | `llm-work update --dry-run` 从本地读取安装记录、检查来源并列出安装命令，不联系上游或执行安装 |
+| 只刷新一种适配 | `llm-work update --harness claude`，可换成 `codex` 或 `cursor`。启动器源码仍由各工具共用 |
+| 已手动切换版本、使用标签或本地开发改动 | `llm-work update --no-pull` 直接应用当前源码，仍会安装依赖并写入配置 |
+| 已备好锁定依赖和浏览器 | `llm-work update --skip-deps`，仍会拉取源码。离线更新同时传 `--no-pull --skip-deps` |
+
+上游快进和各项安装分阶段执行。即使上游没有新提交，也会重新检查和应用安装。任一阶段失败会返回非零状态，已快进的源码和已完成的阶段保留。解决错误后用 `llm-work update --no-pull` 重试，需要时按下节回退。
+
+### 旧版首次迁移或手动更新
+
+旧启动器没有 `update`，旧登记也没有完整的安装选项。在原克隆目录取得包含新命令的版本，再按原选项为每个已装工具执行一次登记。以下示例适用于跟踪分支的完整 Claude 安装。
+
+```bash
+git status --short --branch
+# 确认工作区干净、上游分支包含所需版本后执行
+git pull --ff-only
+python3 workflow/bootstrap.py --harness claude --update
+llm-work update --dry-run
+```
+
+如果所需版本已在本地，跳过拉取。原来是精简安装时务必加 `--workflow-only`，自定义路径沿用原来的 `--workstyle-home`、`--bin-dir`、`--codex-home` 和 `--browser-executable`。仅在三端都已安装且选项相同时用 `--harness all`。受管插件或配置存在个人改动时先处理冲突。用户其他模型配置、provider 和其他 MCP 会保留。
 
 启动器与 Codex 技能链接直接指向仓库。共享规则写入 Codex profile，Claude / Cursor 使用生成的插件快照。改过规则或技能后，更新对应安装并新开会话。
 
