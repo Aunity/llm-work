@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from harnesses import HARNESSES, ROOT, WORKSTYLE_VERSION, load_json
-from install import digest
+from install import digest, updated_profile
 
 
 def git(*args, timeout=None):
@@ -115,9 +115,9 @@ def installation_command(home, harness):
         directory = Path(path)
         profile = directory / "workstyle.config.toml"
         owner = load_json(directory / "workstyle-install.json")
-        if (owner.get("root") != str(ROOT) or profile.is_symlink() or not profile.is_file()
-                or owner.get("profile_sha256") != digest(profile.read_bytes())):
-            raise RuntimeError("Codex profile is missing, foreign or locally edited. Check " + str(profile))
+        if profile.is_symlink() or not profile.is_file():
+            raise RuntimeError("Codex profile is missing or a symlink. Check " + str(profile))
+        updated_profile(profile.read_bytes(), owner)
         if not options["workflow_only"]:
             check_baseline(directory)
         command.extend(["--codex-home", path])

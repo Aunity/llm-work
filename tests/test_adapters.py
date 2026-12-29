@@ -61,7 +61,7 @@ else:
             for flag in ("--version", "-V", "-v", "version"):
                 with self.subTest(name=name, flag=flag):
                     result = self.launch(flag, legacy=legacy)
-                    self.assertEqual(result.stdout, f"{name} 1.1.0-beta.1\n")
+                    self.assertEqual(result.stdout, f"{name} 1.1.0-beta.2\n")
                     self.assertEqual(result.stderr, "")
         self.assertEqual(list(self.project.iterdir()), [])
 

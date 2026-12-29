@@ -60,11 +60,15 @@ class UpdateTests(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
         return result
 
-    def advance(self):
+    def advance(self, new_template=False):
         rules = self.upstream / "workflow/core.md"
         rules.write_text(rules.read_text() + "\nUpdated instructions.\n")
+        if new_template:
+            template = self.upstream / "workflow/profile.template.toml"
+            template.write_text(template.read_text().replace("tool_timeout_sec = 120", "tool_timeout_sec = 125")
+                                + "\n# next repository version\n")
         version = self.upstream / "workflow/harnesses.py"
-        version.write_text(version.read_text().replace("1.1.0-beta.1", "1.2.0"))
+        version.write_text(version.read_text().replace("1.1.0-beta.2", "1.2.0"))
         self.git(self.upstream, "commit", "-am", "updated source")
         return self.git(self.upstream, "rev-parse", "HEAD")
 
@@ -78,7 +82,7 @@ class UpdateTests(unittest.TestCase):
                "GIT_INDEX_FILE": str(self.project / ".git/index")}
         expected = self.git(self.root, "rev-parse", "--short=7", "HEAD")
         for flag in ("version", "-V", "-v", "--version"):
-            self.assertEqual(self.launch(flag, env=env).stdout, f"llm-work 1.1.0-beta.1 ({expected})\n")
+            self.assertEqual(self.launch(flag, env=env).stdout, f"llm-work 1.1.0-beta.2 ({expected})\n")
         latest = self.advance()
         report = self.launch("update", "--skip-deps", env=env)
         self.assertIn(f"llm-work 1.2.0 ({latest[:7]}", report.stdout)
@@ -214,6 +218,130 @@ sys.exit(result.returncode)
         self.assertIn("baseline", self.launch("update", "--skip-deps", ok=False).stderr)
         self.assertEqual(config.read_text(), edited)
         self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), self.initial)
+
+    def test_codex_preferences_survive_preflight_update_repeat_and_rollback(self):
+        self.install("codex", "--workflow-only")
+        self.install("claude")
+        profile = self.codex / "workstyle.config.toml"
+        state = self.codex / "workstyle-install.json"
+        original = profile.read_bytes()
+        # Match a legacy installation, which recorded only the pristine digest and root.
+        saved = json.loads(state.read_text())
+        state.write_text(json.dumps({k: saved[k] for k in ("root", "profile_sha256")}))
+        personal = original.replace(b'"xhigh"', b'"medium"  # my choice', 1)
+        personal = personal.replace(b"[mcp_servers.", b'model = "my-model"\n[mcp_servers.', 1)
+        personal += ('\n[tui]\nsidebar_width_percent = 25\n\n[projects."/sample/项目 with spaces"]\n'
+                     'trust_level = "trusted"\n').encode()
+        profile.write_bytes(personal)
+        latest = self.advance()
+        old_state = state.read_bytes()
+        plan = json.loads(self.launch("update", "--dry-run").stdout)
+        self.assertEqual(len(plan["commands"]), 2)
+        self.assertEqual(state.read_bytes(), old_state)
+        self.assertEqual(profile.read_bytes(), personal)
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), self.initial)
+        self.launch("update", "--skip-deps")
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), latest)
+        updated = profile.read_bytes()
+        self.assertIn(b"Updated instructions.", updated)
+        self.assertEqual(updated.replace(b"\\nUpdated instructions.\\n", b""), personal)
+        self.assertNotIn("my-model", state.read_text())
+        self.assertNotIn("trusted", state.read_text())
+        self.assertFalse((self.codex / "config.toml").exists())
+        self.launch("update", "--skip-deps")
+        self.assertEqual(profile.read_bytes(), updated)
+        backups = list((self.codex / "backups").glob("*/workstyle.config.toml"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), personal)
+        self.git(self.root, "switch", "--detach", self.initial)
+        self.launch("update", "--no-pull", "--skip-deps")
+        self.assertEqual(profile.read_bytes(), personal)
+        uninstall = subprocess.run([sys.executable, str(self.root / "workflow/install.py"), "--uninstall",
+                                    "--codex-home", str(self.codex), "--bin-dir", str(self.bindir)],
+                                   env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(uninstall.returncode, 0)
+        self.assertEqual(profile.read_bytes(), personal)
+
+    def test_codex_tui_preference_alone_and_mixed_conflicts(self):
+        self.install("codex")
+        profile = self.codex / "workstyle.config.toml"
+        original = profile.read_bytes()
+        personal = original + b'\n[tui]\nsidebar_width_percent = 25\n'
+        profile.write_bytes(personal)
+        self.launch("update", "--dry-run")
+        self.launch("update", "--no-pull", "--skip-deps")
+        self.assertEqual(profile.read_bytes(), personal)
+        self.assertFalse(list((self.codex / "backups").glob("workstyle-*")))
+        self.advance()
+        for edited in (personal.replace(b'developer_instructions = "', b'developer_instructions = "mine '),
+                       personal.replace(b'required = false', b'required = true', 1),
+                       personal.replace(b'required = false', b'required = 0', 1),
+                       personal.replace(b'"on-request"', b'"never"'),
+                       personal.replace(b'"workspace-write"', b'"danger-full-access"'),
+                       personal + b'[mcp_servers.extra]\nurl = "https://example.org"\n',
+                       personal + b'[projects.sample]\nother = true\n',
+                       personal + b'[unexpected]\nextra = true\n',
+                       personal + b'[tui]\ninvalid = true\n'):
+            self.assertNotEqual(edited, personal)
+            profile.write_bytes(edited)
+            self.assertIn("edited", self.launch("update", "--skip-deps", ok=False).stderr)
+            self.assertEqual(profile.read_bytes(), edited)
+            self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), self.initial)
+            direct = subprocess.run([sys.executable, str(self.root / "workflow/install.py"), "--update",
+                                     "--codex-home", str(self.codex), "--bin-dir", str(self.bindir)],
+                                    env=self.env, capture_output=True, text=True)
+            self.assertNotEqual(direct.returncode, 0)
+            self.assertNotIn("Traceback", direct.stderr)
+            self.assertEqual(profile.read_bytes(), edited)
+
+    def test_personal_model_and_project_trust_survive_browser_change(self):
+        self.install("codex", "--workflow-only")
+        profile = self.codex / "workstyle.config.toml"
+        model = b'model = "personal"\n' + profile.read_bytes()
+        profile.write_bytes(model)
+        self.launch("update", "--dry-run")
+        browser = self.base / "alternate browser"
+        shutil.copy2(self.base / "runtime/chromium", browser)
+        self.install("codex", "--workflow-only", "--update", "--browser-executable", browser)
+        expected = model.replace(bytes(self.base / "runtime/chromium"), bytes(browser))
+        self.assertNotEqual(expected, model)
+        self.assertEqual(profile.read_bytes(), expected)
+        trust = expected.split(b"\n", 1)[1] + b'\n[projects."/example"]\ntrust_level = "untrusted"\n'
+        profile.write_bytes(trust)
+        self.launch("update", "--no-pull", "--skip-deps")
+        self.assertEqual(profile.read_bytes(), trust)
+        state = self.codex / "workstyle-install.json"
+        saved = json.loads(state.read_text())
+        for invalid in ({**saved, "root": str(self.project)}, {**saved, "profile_sha256": "invalid"}, {}):
+            state.write_text(json.dumps(invalid))
+            self.assertIn("edited", self.launch("update", "--dry-run", ok=False).stderr)
+            self.assertEqual(profile.read_bytes(), trust)
+
+    def test_crlf_preferences_survive_rule_update(self):
+        self.install("codex", "--workflow-only")
+        profile = self.codex / "workstyle.config.toml"
+        personal = (profile.read_bytes() + b'\n[tui]\nsidebar_width_percent = 32\n').replace(b"\n", b"\r\n")
+        profile.write_bytes(personal)
+        self.advance()
+        self.launch("update", "--skip-deps")
+        self.assertEqual(profile.read_bytes().replace(b"\\nUpdated instructions.\\n", b""), personal)
+
+    def test_template_changes_with_preferences_and_rollback(self):
+        self.install("codex", "--workflow-only")
+        profile = self.codex / "workstyle.config.toml"
+        personal = (profile.read_bytes().replace(b'"xhigh"', b'"high"  # preference', 1)
+                    + b'\n[tui]\nsidebar_width_percent = 22\n')
+        profile.write_bytes(personal)
+        self.advance(new_template=True)
+        self.launch("update", "--dry-run")
+        self.launch("update", "--skip-deps")
+        expected = personal.replace(b"tool_timeout_sec = 120", b"tool_timeout_sec = 125")
+        expected = expected.replace(b"\n[tui]", b"\n# next repository version\n\n[tui]")
+        self.assertEqual(profile.read_bytes().replace(b"\\nUpdated instructions.\\n", b""), expected)
+        self.launch("update", "--no-pull", "--skip-deps")
+        self.git(self.root, "switch", "--detach", self.initial)
+        self.launch("update", "--no-pull", "--skip-deps")
+        self.assertEqual(profile.read_bytes(), personal)
 
     def test_local_edits_and_missing_ownership_stop_before_git_or_install(self):
         self.install("all")

@@ -66,7 +66,7 @@ def main():
     parser.add_argument("--skip-deps", action="store_true", help="use already prepared pinned npm packages and browser")
     parser.add_argument("--browser-executable", type=Path, help="use existing Chrome/Chromium instead of downloading it")
     parser.add_argument("--with-system-deps", action="store_true", help="allow Playwright to install OS libraries (may need sudo)")
-    parser.add_argument("--update", action="store_true", help="refresh installed files that have no local edits")
+    parser.add_argument("--update", action="store_true", help="refresh managed files and preserve Codex preferences")
     parser.add_argument("--mcp", action="store_true", help="also exercise external MCPs and browser interaction")
     args = parser.parse_args()
     if args.skip_deps and args.with_system_deps:

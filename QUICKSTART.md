@@ -2,7 +2,7 @@
 
 首次安装和直接调用 Python 脚本时进入本仓库根目录。安装后，在任意目录都能用 `llm-work version` 查看版本，用 `llm-work update` 更新安装。日常工作在各自项目文件夹进行。
 
-本分支含新增命令。普通克隆默认取得 `main`，使用前确认所选版本已经包含这些命令。已发布的 `v1.1.0-beta.1` 不含这些命令。
+当前源码版本为 `1.1.0-beta.2`。克隆仓库默认使用 `main`。从已发布的 `v1.1.0-beta.1` 升级时，请先按[旧版首次迁移](#旧版首次迁移或手动更新)登记安装选项。
 
 ## 前置条件
 
@@ -131,7 +131,7 @@ teach 与 retro 保留上游的显式调用策略，通过 `learn` / `retro` 入
 
 ## 持续推进一个目标
 
-此功能在开发分支中。先明确成果、验收方式和边界。推荐从交互模式开始。
+先明确成果、验收方式和边界。推荐从交互模式开始。
 
 ```bash
 llm-work drive --request "修复 CSV 导出，核对正常表、空表和中文列名。只改本地代码和测试，不发布。"
@@ -234,6 +234,8 @@ llm-work doctor
 
 随后按原选项逐个运行 `workflow/bootstrap.py --update` 并检查。默认覆盖当前 `WORKSTYLE_HOME` 中本仓库已登记的所有适配，保留默认工具、各自的精简模式、自定义浏览器、命令目录和 Codex 配置目录。自定义 `WORKSTYLE_HOME` 时仍需设置该环境变量。不会新增其他 CLI 或更新 CLI 本身。
 
+Codex 会在 `$CODEX_HOME/workstyle.config.toml` 中保存个人偏好。更新时保留 `model`、`model_reasoning_effort`、`[tui]` 和各项目的 `trust_level`。安装器会核对原始安装记录，工作规则、审批策略、沙箱或 MCP 等受管设置有改动时会停止。配置需要重写时，旧文件会先备份到 `$CODEX_HOME/backups/`。
+
 | 场景 | 命令与行为 |
 | --- | --- |
 | 只预览 | `llm-work update --dry-run` 从本地读取安装记录、检查来源并列出安装命令，不联系上游或执行安装 |
@@ -257,6 +259,8 @@ llm-work update --dry-run
 
 如果所需版本已在本地，跳过拉取。原来是精简安装时务必加 `--workflow-only`，自定义路径沿用原来的 `--workstyle-home`、`--bin-dir`、`--codex-home` 和 `--browser-executable`。仅在三端都已安装且选项相同时用 `--harness all`。受管插件或配置存在个人改动时先处理冲突。用户其他模型配置、provider 和其他 MCP 会保留。
 
+如果此前固定在旧标签、`release/v1.1.0-beta.1` 或 `feature/project-drive`，请先确认工作区干净、没有尚未合入主线的个人提交。要改为跟踪主线，在原克隆目录依次执行 `git fetch origin`、`git switch main`、`git merge --ff-only origin/main` 和 `git branch --set-upstream-to=origin/main main`，再按上面的步骤登记选项。旧启动器因 Codex 偏好拒绝预检时，也可先这样更新源码。已登记选项的安装只需再运行 `llm-work update --dry-run` 和 `llm-work update --no-pull`。
+
 启动器与 Codex 技能链接直接指向仓库。共享规则写入 Codex profile，Claude / Cursor 使用生成的插件快照。改过规则或技能后，更新对应安装并新开会话。
 
 通用安装记录与插件备份位于 `$WORKSTYLE_HOME/installs/` 和 `backups/`。Codex 另有 `$CODEX_HOME/workstyle-install.json`、`baseline-install.json` 与 `backups/`。发生本地修改冲突时先将个人文件备份到仓库外，再手工合并差异；没有强制覆盖选项。
@@ -270,6 +274,8 @@ llm-work update --dry-run
 ## 回退与卸载
 
 回退到同样使用 `llm-work` 入口的旧版本时，在干净工作区切换到已验证的 tag / commit，再运行 `python3 workflow/bootstrap.py --harness claude --update`（替换为所用 CLI）。安装状态会验证当前受管文件仍是上一次安装的内容，随后按旧版本重新生成。
+
+回退到 `v1.1.0-beta.1` 等只校验整个文件的旧版时，Codex 安装器会拒绝带有个人偏好的 profile。请先在仓库外安全备份并移出 `$CODEX_HOME/workstyle.config.toml`，按原安装选项重新生成，再逐项迁回需要的偏好。旧版下再次更新前也需要先处理这些偏好。
 
 若回退到命令更名前的版本（包括多 CLI 版本 `422fcb4` 和仅支持 Codex 的早期版本），先用当前版本的 `adapter_install.py --harness 工具名 --uninstall` 依次卸载所有已登记的统一适配，再切换代码并按目标版本安装，避免留下指向已不存在文件的 `llm-work` 链接。目标版本使用自己的命令名，例如 `422fcb4` 使用 `workstyle`。内部 Codex profile 的撤回按下方专用步骤处理。
 
@@ -296,7 +302,7 @@ python3 workflow/install.py --uninstall
 python3 workflow/adapter_install.py --harness codex --uninstall
 ```
 
-自定义安装时传入同一组 `--codex-home` 和 `--bin-dir`。旧版无状态记录的安装需先登记；profile 有个人改动时会拒绝卸载。浏览器缓存、仓库、其他技能和账户信息保留，是否删除依赖目录由你决定。
+自定义安装时传入同一组 `--codex-home` 和 `--bin-dir`。旧版无状态记录的安装需先登记。卸载会拒绝删除带有个人偏好的 profile。请先在仓库外备份该文件，再将其移出配置目录，随后重试卸载。浏览器缓存、仓库、其他技能和账户信息保留，是否删除依赖目录由你决定。
 
 ## 依赖与来源
 

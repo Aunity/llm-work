@@ -6,7 +6,7 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parent.parent
-WORKSTYLE_VERSION = "1.1.0-beta.1"
+WORKSTYLE_VERSION = "1.1.0-beta.2"
 HARNESSES = {
     "codex": (("codex",), ("--profile", "--cd")),
     "claude": (("claude",), ("--plugin-dir", "--append-system-prompt", "--resume", "--continue")),

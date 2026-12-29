@@ -2,7 +2,7 @@
 
 在 Codex CLI、Claude Code 和 Cursor Agent CLI 之间复用工作规则、技能和项目任务记录。进入项目文件夹，运行 `llm-work`，即可先了解目录、再安排工作；工具可以切换，项目进度保留在文件里。
 
-**本分支新增 `version`、`update` 和 `drive`。** 已发布的 [v1.1.0-beta.1 试用版](docs/releases/v1.1.0-beta.1.md)不含这些命令。下方常规克隆命令默认取得 `main`。
+**当前源码版本为 `1.1.0-beta.2`。** 相比 [v1.1.0-beta.1 试用版](docs/releases/v1.1.0-beta.1.md)，新增 `version`、`update` 和 `drive`。新安装按下方步骤克隆 `main`，已有安装参见[更新已有机器](QUICKSTART.md#更新已有机器)。
 
 项目起源于 Codex 工作方法调研，目标是提高复杂任务的思考、执行、验证和完成质量，支持跨会话恢复、科研与学习。Token 消耗不作为筛选标准。
 
