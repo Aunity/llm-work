@@ -1,5 +1,13 @@
 # Workstyle 安装验收
 
+## 2026 年 12 月 29 日 · 普通配置中的旧浏览器 MCP 冲突
+
+Linux、Python 3.10.12、Node 22.17.1、Codex CLI 0.180.0、Claude Code 2.1.276 和 Cursor Agent 2026.11.22-e9042b2。运行 `python3 -m unittest discover -s tests -v`，152 项通过。
+
+- 在临时 HOME 中用 `244620e` 生成旧安装，让普通配置和 profile 中的浏览器定义不同。使用 `dcde1a6` 连续两次执行三端安装，复现 profile 已就绪、普通配置因 `workstyle_browser` 停止的现场。保留同一批文件与已安装的依赖继续测试。
+- 真实 CLI 验证了三条路径。旧入口失效且仅有 Node 路径差异时自动迁移。旧浏览器已禁用且有独立环境子表时，使用 `--replace-legacy-browser` 备份并重置。选择 `--workflow-only` 时普通配置保持原样。两组完整安装均通过重复安装、三端 `doctor` 和本地更新，撤销后 14 个链接和 3 份原始文件完全恢复。
+- 自动化测试覆盖 CRLF、带引号及注释的表头、内联表、登记后本地修改、其他服务冲突、写入失败和中断后重试。使用合成配置，未读取报错账户的具体 MCP 定义，也未调用在线服务。
+
 ## 2026 年 12 月 29 日 · 缺少安装记录的旧配置迁移
 
 Linux、Python 3.10.12、Node 22.17.1、Codex CLI 0.180.0、Claude Code 2.1.276 和 Cursor Agent 2026.11.22-e9042b2。运行 `python3 -m unittest discover -s tests -v`，143 项通过。

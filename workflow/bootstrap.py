@@ -65,6 +65,8 @@ def main():
                         default=Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))))
     parser.add_argument("--bin-dir", type=Path, default=Path.home() / ".local/bin")
     parser.add_argument("--workflow-only", action="store_true", help="leave ordinary Codex configuration untouched")
+    parser.add_argument("--replace-legacy-browser", action="store_true",
+                        help="back up config.toml and reset only a conflicting workstyle_browser during legacy migration")
     parser.add_argument("--skip-deps", action="store_true", help="use already prepared pinned npm packages and browser")
     parser.add_argument("--browser-executable", type=Path, help="use existing Chrome/Chromium instead of downloading it")
     parser.add_argument("--with-system-deps", action="store_true", help="allow Playwright to install OS libraries (may need sudo)")
@@ -76,6 +78,8 @@ def main():
     if args.browser_executable and args.with_system_deps:
         parser.error("install OS libraries for a custom browser separately")
     harnesses = list(HARNESSES) if args.harness == "all" else [args.harness]
+    if args.replace_legacy_browser and (args.workflow_only or "codex" not in harnesses):
+        parser.error("--replace-legacy-browser requires a full Codex installation")
     prerequisites(harnesses)
     home, bindir = args.codex_home.expanduser().resolve(), args.bin_dir.expanduser().resolve()
     if "codex" in harnesses:
@@ -100,7 +104,8 @@ def main():
             if not args.workflow_only:
                 record = load_json(home / "workstyle-install.json").get("legacy_profile")
                 previous = legacy_backup(home, record) if record else None
-                with adopt_baseline(home, previous, atomic_write) as adopting:
+                with adopt_baseline(home, previous, atomic_write,
+                                    replace_browser=args.replace_legacy_browser) as adopting:
                     baseline_update = ["--update"] if adopting else update
                     run([sys.executable, ROOT / "baseline/apply.py", *common, *baseline_update])
             run([sys.executable, ROOT / "workflow/check.py", *common, *(["--mcp"] if args.mcp else []),

@@ -74,7 +74,20 @@ python3 workflow/bootstrap.py --harness all --skip-deps
 
 对五个工作流技能，安装器只修复指向 `workstyle`、`llm-work` 或 `llm-work-src` 目录中同一技能路径且缺少 `SKILL.md` 的符号链接。原指向会保存到 `$CODEX_HOME/backups/workstyle-*/skill-links.json`。
 
-完整安装还会核对普通 Codex 配置中与旧 profile 一致的浏览器 MCP、已知旧版的全局约定和同一旧源码目录下的九个基础技能。普通配置单独备份到 `$CODEX_HOME/backups/cli-baseline-*/`。`--workflow-only` 跳过这一步。个人目录、可用的外部技能、同名外部命令和改过的受管设置仍受保护。无法验证来源时会停止，`--update` 也不会强制接管。
+完整安装还会核对普通 Codex 配置中的浏览器 MCP、已知旧版的全局约定和同一旧源码目录下的九个基础技能。普通配置单独备份到 `$CODEX_HOME/backups/cli-baseline-*/`。如果浏览器仍指向旧 profile 中同一个已失效的 Playwright 入口，安装器可自动处理 Node 路径和 Playwright 浏览器版本路径的差异。其他参数和设置仍须匹配。
+
+#### 旧浏览器 MCP 冲突
+
+如果已看到 `Codex profile ready`，随后报 `Existing MCP definition left untouched: workstyle_browser`，重跑 `--update` 仍可能停止。迁移旧 profile 时可按需选择下面的方式。
+
+- **保留普通 Codex 配置**。使用 `python3 workflow/bootstrap.py --harness all --skip-deps --workflow-only`。三端按精简模式安装，跳过普通 Codex 的配置和九个基础技能。
+- **备份并重置普通 Codex 的浏览器 MCP**。如果希望继续完整安装，可以运行下面的命令。原来在 `workstyle_browser` 下单独设置的命令、参数、禁用状态、环境变量和工具限制会留在备份中。新定义使用 Workstyle 的默认隔离浏览器设置。其他 MCP 不在重置范围内。
+
+```bash
+python3 workflow/bootstrap.py --harness all --skip-deps --replace-legacy-browser
+```
+
+`--replace-legacy-browser` 仅适用于有可验证旧 profile 备份、普通配置尚未登记的迁移。它不会覆盖已登记后改动的服务，也不会成为后续更新的默认选项。需要重置时，安装器先把原始 `config.toml` 完整保存到 `$CODEX_HOME/backups/workstyle-browser-*/`，再单独替换浏览器表及其子表。请妥善保管含个人设置的备份。
 
 ## 工作、学习与恢复
 
@@ -277,7 +290,7 @@ llm-work update --dry-run
 
 启动器与 Codex 技能链接直接指向仓库。共享规则写入 Codex profile，Claude / Cursor 使用生成的插件快照。改过规则或技能后，更新对应安装并新开会话。
 
-通用安装记录与插件备份位于 `$WORKSTYLE_HOME/installs/` 和 `backups/`。Codex 另有 `$CODEX_HOME/workstyle-install.json`、`baseline-install.json` 与 `backups/`。发生本地修改冲突时先将个人文件备份到仓库外，再手工合并差异；没有强制覆盖选项。
+通用安装记录与插件备份位于 `$WORKSTYLE_HOME/installs/` 和 `backups/`。Codex 另有 `$CODEX_HOME/workstyle-install.json`、`baseline-install.json` 与 `backups/`。常规更新不会强制覆盖个人修改。遇到无登记的旧浏览器配置时，可按[旧浏览器 MCP 冲突](#旧浏览器-mcp-冲突)处理。
 
 仅升级统一入口而保留已有 Codex profile 时，可运行 `python3 workflow/adapter_install.py --harness codex`；不会修改原 profile。
 
@@ -318,7 +331,7 @@ python3 workflow/adapter_install.py --harness codex --uninstall
 
 自定义安装时传入同一组 `--codex-home` 和 `--bin-dir`。卸载会拒绝删除安装后由用户修改过的 profile。请先在仓库外备份该文件，再将其移出配置目录，随后重试卸载。浏览器缓存、仓库、其他技能和账户信息保留，是否删除依赖目录由你决定。
 
-如果安装器迁移了无记录的旧 profile，请保留两层备份。完整回退时先按上面的顺序恢复普通配置，再执行 `workflow/install.py --uninstall`。最后一步会从经过校验的备份还原迁移前的 profile，并恢复旧基础技能链接和原有的登记状态。精简安装只需撤回工作流和对应适配。
+如果安装器迁移了无记录的旧 profile，请保留全部备份。完整回退时先按上面的顺序恢复普通配置，再执行 `workflow/install.py --uninstall`。如果曾单独备份浏览器表，第一步会暂时恢复到移除旧表后的配置，第二步才会从 `workstyle-browser-*/config.toml` 还原原始文件。最后一步同时还原迁移前的 profile、旧基础技能链接和原有的登记状态。精简安装只需撤回工作流和对应适配。
 
 卸载时，`workflow/install.py --uninstall` 会将自动修复过且仍指向本次安装的技能链接恢复到原指向。旧源码已移走时，恢复的链接仍会失效。若你后来替换了该链接，卸载会停止并保留现状。
 

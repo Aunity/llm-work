@@ -226,3 +226,152 @@ class LegacyInstallTests(unittest.TestCase):
         self.assertIn("simulated concurrent edit", result.stderr)
         self.assertTrue(self.config.read_bytes().endswith(b"# concurrent edit"))
         self.assertFalse(self.baseline.exists())
+
+    def test_browser_runtime_path_drift_with_missing_legacy_cli_is_automatic(self):
+        path = self.root.parent / "runtime"
+        original = self.config.read_bytes()
+        old = original.replace(bytes(path / "node"), b"/previous/bin/node")
+        old = old.replace(bytes(path / "chromium"), b"/cache/chromium-1122/chrome-linux64/chrome")
+        self.assertNotEqual(old, original)
+        self.config.write_bytes(old)
+        self.bootstrap("--harness", "all")
+        self.assertNotIn(b"/previous/bin/node", self.config.read_bytes())
+        self.assertTrue((self.skills / "rdkit/SKILL.md").is_file())
+        baseline = next(p for p in set(self.backups.iterdir()) - self.prior_backups if (p / "manifest.json").is_file())
+        self.assertEqual((baseline / "config.toml").read_bytes(), old)
+        self.run_script("baseline/apply.py", "--restore", baseline)
+        self.uninstall()
+        self.assertEqual(self.config.read_bytes(), old)
+
+    def test_repair_retries_completed_profile_stage_and_restores_nested_browser_table(self):
+        # An older release installed the profile but rejected the baseline. Keep this same home.
+        private = b'\n[mcp_servers.workstyle_browser.env]\nSPECIAL = "private-test-value"\n'
+        other = b'\n[mcp_servers.workstyle_browser_extra]\ncommand = "another-tool"\n'
+        original = self.config.read_bytes().replace(b'--isolated', b'--custom-flag') + private + other
+        self.config.write_bytes(original)
+        failed = self.bootstrap("--harness", "all", ok=False)
+        self.assertIn("--replace-legacy-browser", failed.stderr)
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertFalse(self.baseline.exists())
+        profile = self.profile.read_bytes()
+        state = self.state.read_bytes()
+        self.assertIn("legacy_profile", json.loads(state))
+        repaired = self.bootstrap("--harness", "all", "--replace-legacy-browser")
+        self.assertNotIn("private-test-value", repaired.stdout + repaired.stderr)
+        self.assertEqual(self.profile.read_bytes(), profile)
+        self.assertEqual(self.state.read_bytes(), state)
+        self.assertNotIn(b"private-test-value", self.baseline.read_bytes() + self.config.read_bytes())
+        self.assertIn(b'command = "keep-me"', self.config.read_bytes())
+        self.assertIn(other, self.config.read_bytes())
+        self.assertIn(b'--isolated', self.config.read_bytes())
+        self.assertTrue(all((p / "SKILL.md").is_file() for p in self.original_links))
+        copies = list(self.backups.glob("workstyle-browser-*/config.toml"))
+        self.assertEqual(len(copies), 1)
+        self.assertEqual(copies[0].read_bytes(), original)
+        self.assertEqual(copies[0].stat().st_mode & 0o777, 0o600)
+        self.assertEqual(copies[0].parent.stat().st_mode & 0o777, 0o700)
+        self.bootstrap("--harness", "all", "--replace-legacy-browser")
+        self.bootstrap("--update")
+        self.assertEqual(list(self.backups.glob("workstyle-browser-*/config.toml")), copies)
+        baseline = next(p for p in set(self.backups.iterdir()) - self.prior_backups if (p / "manifest.json").is_file())
+        self.run_script("baseline/apply.py", "--restore", baseline)
+        prepared = self.config.read_bytes()
+        self.config.write_bytes(prepared + b"# edited after restore\n")
+        self.uninstall(ok=False)
+        self.assertEqual(self.config.read_bytes(), prepared + b"# edited after restore\n")
+        self.config.write_bytes(prepared)
+        self.uninstall()
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertEqual({p: os.readlink(p) for p in self.skills.iterdir()}, self.original_links)
+        self.assertFalse(self.baseline.exists())
+
+    def test_browser_repair_does_not_override_registered_or_unrelated_conflicts(self):
+        original = self.config.read_bytes().replace(b'--isolated', b'--personal')
+        self.config.write_bytes(original)
+        self.baseline.write_bytes(self.registered)
+        self.bootstrap("--replace-legacy-browser", ok=False)
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertEqual(self.baseline.read_bytes(), self.registered)
+        self.baseline.unlink()
+        edited = original.replace(b"https://mcp.context7.com/mcp", b"https://personal.invalid")
+        self.config.write_bytes(edited)
+        self.bootstrap("--replace-legacy-browser", ok=False)
+        self.assertEqual(self.config.read_bytes(), edited)
+        self.assertFalse(self.baseline.exists())
+        self.assertEqual(os.readlink(self.skills / "rdkit"), self.original_links[self.skills / "rdkit"])
+
+    def test_browser_repair_is_not_a_general_overwrite_switch(self):
+        for args in (("--harness", "claude"), ("--workflow-only",)):
+            self.bootstrap(*args, "--replace-legacy-browser", ok=False)
+        self.assertFalse(self.state.exists())
+        # Without a migrated profile, a same-name personal service remains protected.
+        self.profile.unlink()
+        original = self.config.read_bytes().replace(b'--isolated', b'--personal')
+        self.config.write_bytes(original)
+        self.bootstrap("--replace-legacy-browser", ok=False)
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertFalse(self.baseline.exists())
+
+    def test_ordinary_install_protects_a_personal_wrapper_and_changed_browser_flags(self):
+        node = bytes(self.root.parent / "runtime/node")
+        original = self.config.read_bytes()
+        for changed in (original.replace(node, b"/previous/wrapper"),
+                        original.replace(b"--isolated", b"--private"),
+                        original + b"enabled = false\n",
+                        original.replace(bytes(self.root.parent / "runtime/chromium"), b"/my/custom-browser")):
+            self.assertNotEqual(changed, original)
+            self.config.write_bytes(changed)
+            self.bootstrap("--update", ok=False)
+            self.assertEqual(self.config.read_bytes(), changed)
+            self.assertFalse(self.baseline.exists())
+
+    def test_explicit_repair_accepts_a_quoted_crlf_header_and_keeps_neighbor_comments(self):
+        original = self.config.read_bytes().replace(bytes(self.root.parent / "runtime/node"), b"/old/bin/node")
+        original = original.replace(b"[mcp_servers.workstyle_browser]",
+                                    b'[mcp_servers."workstyle_browser"] # local')
+        note = b"\n# Keep this comment for the next section.\n[features]\ntool_search = true\n"
+        original = (original + note).replace(b"\n", b"\r\n")
+        self.config.write_bytes(original)
+        self.bootstrap("--replace-legacy-browser")
+        self.assertIn(note.replace(b"\n", b"\r\n"), self.config.read_bytes())
+        self.assertIn(bytes(self.root), self.config.read_bytes())
+
+    def test_repair_preserves_notes_at_the_end_of_the_browser_table(self):
+        original = self.config.read_bytes().replace(b"--isolated", b"--custom")
+        note = b"\n# Personal notes about my next table\n[mcp_servers.personal]\ncommand = 'private'\n"
+        self.config.write_bytes(original + note)
+        self.bootstrap("--replace-legacy-browser")
+        self.assertIn(note, self.config.read_bytes())
+
+    def test_retry_after_interruption_with_temporary_registration(self):
+        original = self.config.read_bytes().replace(b"--isolated", b"--custom")
+        self.config.write_bytes(original)
+        script = self.root / "workflow/legacy.py"
+        source = script.read_text()
+        script.write_text(source.replace("        write(state_path, data)\n",
+                                         "        write(state_path, data)\n        os._exit(83)\n"))
+        failed = self.bootstrap("--replace-legacy-browser", ok=False)
+        self.assertEqual(failed.returncode, 83)
+        self.assertTrue(self.baseline.exists())
+        self.assertEqual(self.config.read_bytes(), original)
+        script.write_text(source)
+        self.bootstrap("--replace-legacy-browser")
+        self.assertIn(bytes(self.root), self.config.read_bytes())
+        self.assertTrue((self.skills / "rdkit/SKILL.md").is_file())
+
+    def test_inline_browser_repair_restores_original_on_write_failure(self):
+        prefix, _ = self.config.read_bytes().split(b"[mcp_servers.workstyle_browser]", 1)
+        original = prefix + b'[mcp_servers]\nworkstyle_browser = { command = "other", args = ["mine"] }\n'
+        self.config.write_bytes(original)
+        script = self.root / "baseline/apply.py"
+        source = script.read_text()
+        script.write_text(source.replace("    atomic_write(state_path, new_state)",
+                                         '    raise OSError("simulated final write failure")'))
+        failed = self.bootstrap("--replace-legacy-browser", ok=False)
+        self.assertIn("simulated final write failure", failed.stderr)
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertFalse(self.baseline.exists())
+        script.write_text(source)
+        self.bootstrap("--replace-legacy-browser")
+        self.assertIn(bytes(self.root), self.config.read_bytes())
+        self.assertIn(b'command = "keep-me"', self.config.read_bytes())
