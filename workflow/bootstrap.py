@@ -10,7 +10,8 @@ import shutil
 import subprocess
 import sys
 
-from harnesses import HARNESSES, executable, workstyle_home
+from harnesses import HARNESSES, executable, load_json, workstyle_home
+from install import check_links
 
 ROOT = Path(__file__).resolve().parent.parent
 BROWSER = ROOT / "workflow/browser"
@@ -76,6 +77,8 @@ def main():
     harnesses = list(HARNESSES) if args.harness == "all" else [args.harness]
     prerequisites(harnesses)
     home, bindir = args.codex_home.expanduser().resolve(), args.bin_dir.expanduser().resolve()
+    if "codex" in harnesses:
+        check_links(home, bindir, load_json(home / "workstyle-install.json"))
     if not args.skip_deps:
         run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=BROWSER)
     check_packages()

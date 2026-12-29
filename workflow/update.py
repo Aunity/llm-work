@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from harnesses import HARNESSES, ROOT, WORKSTYLE_VERSION, load_json
-from install import digest, updated_profile
+from install import check_links, digest, updated_profile
 
 
 def git(*args, timeout=None):
@@ -118,6 +118,7 @@ def installation_command(home, harness):
         if profile.is_symlink() or not profile.is_file():
             raise RuntimeError("Codex profile is missing or a symlink. Check " + str(profile))
         updated_profile(profile.read_bytes(), owner)
+        check_links(directory, bindir, owner)
         if not options["workflow_only"]:
             check_baseline(directory)
         command.extend(["--codex-home", path])

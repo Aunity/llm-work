@@ -62,6 +62,10 @@ python3 workflow/bootstrap.py --harness claude --skip-deps
 
 重复运行不会覆盖同名用户技能或不同内容的个人约定。任一步失败都会以非零状态停止；安装按阶段进行，前面已经成功的阶段会保留，解决报错后重新运行即可。
 
+如果旧版安装报 `Existing destination left untouched`，例如 `skills/prototype` 仍指向已移走的 Workstyle 目录，取得修复后的源码后直接重跑原安装命令即可。无需手动删除链接或补建 `workstyle-install.json`。已完成浏览器依赖安装时可加 `--skip-deps`。
+
+安装器只自动修复五个工作流技能中符合以下条件的符号链接。原路径必须位于 `workstyle`、`llm-work` 或 `llm-work-src` 目录下，末尾与该技能在仓库中的路径完全一致，且原位置缺少 `SKILL.md`。安装前会将原链接指向保存到 `$CODEX_HOME/backups/workstyle-*/skill-links.json`。原目录和其中的文件保持原样。真实目录、仍可用的外部技能、无法确认来源的链接和同名外部命令仍受保护。
+
 ## 工作、学习与恢复
 
 日常只需记住 `llm-work`。进入项目文件夹后启动，它会先了解当前目录，再交给你安排任务：
@@ -303,6 +307,8 @@ python3 workflow/adapter_install.py --harness codex --uninstall
 ```
 
 自定义安装时传入同一组 `--codex-home` 和 `--bin-dir`。旧版无状态记录的安装需先登记。卸载会拒绝删除带有个人偏好的 profile。请先在仓库外备份该文件，再将其移出配置目录，随后重试卸载。浏览器缓存、仓库、其他技能和账户信息保留，是否删除依赖目录由你决定。
+
+卸载时，`workflow/install.py --uninstall` 会将自动修复过且仍指向本次安装的技能链接恢复到原指向。旧源码已移走时，恢复的链接仍会失效。若你后来替换了该链接，卸载会停止并保留现状。
 
 ## 依赖与来源
 

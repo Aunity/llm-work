@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install or update owned Workstyle files without overwriting local edits."""
 import argparse
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 import hashlib
@@ -11,6 +12,8 @@ import secrets
 import shutil
 import subprocess
 import sys
+
+from harnesses import load_json
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS = {
@@ -148,6 +151,99 @@ def links_for(codex_home, bin_dir):
             bin_dir / "codex-work": ROOT / "bin/codex-work"}
 
 
+def legacy_skill_target(name, target):
+    """Recognize the exact relative layout under known Workstyle checkout names."""
+    if name not in SKILLS or not isinstance(target, str) or "\0" in target:
+        return False
+    path = Path(target).parts
+    suffix = SKILLS[name].relative_to(ROOT).parts
+    return (len(path) > len(suffix) and path[-len(suffix):] == suffix
+            and path[-len(suffix) - 1] in {"workstyle", "llm-work", "llm-work-src"})
+
+
+def missing_skill(destination):
+    try:
+        (destination / "SKILL.md").lstat()
+    except FileNotFoundError:
+        return True
+    # Inaccessible paths, non-directories and symlink loops are not evidence of removal.
+    except OSError:
+        pass
+    return False
+
+
+def current_link(destination, source):
+    try:
+        return destination.is_symlink() and destination.resolve(strict=True) == source.resolve()
+    except (OSError, RuntimeError):  # Includes symlink loops on Python 3.10.
+        return False
+
+
+def check_links(codex_home, bin_dir, state, *, uninstall=False):
+    """Preflight all destinations before preparing dependencies or changing links."""
+    originals = state.get("previous_skill_links", {})
+    if (not isinstance(originals, dict) or (originals and state.get("root") != str(ROOT))
+            or any(not legacy_skill_target(name, target) for name, target in originals.items())):
+        raise RuntimeError("Invalid skill link history in " + str(codex_home / "workstyle-install.json"))
+    repairs = {}
+    conflicts = []
+    for destination, source in links_for(codex_home, bin_dir).items():
+        if destination.name in originals:
+            if destination.parent.is_symlink():
+                raise RuntimeError("Skill directory changed. Left untouched: " + str(destination.parent))
+            if not os.path.lexists(destination):
+                continue
+            target = os.readlink(destination) if destination.is_symlink() else None
+            # A previous uninstall may have restored this link before a later step failed.
+            if uninstall and target == originals[destination.name]:
+                continue
+            if target != str(source):
+                raise RuntimeError("Previously repaired skill changed. Left untouched: " + str(destination))
+            continue
+        if uninstall or not os.path.lexists(destination) or current_link(destination, source):
+            continue
+        if destination.is_symlink():
+            target = os.readlink(destination)
+            if (not destination.parent.is_symlink() and legacy_skill_target(destination.name, target)
+                    and missing_skill(destination)):
+                repairs[destination.name] = target
+                continue
+            conflicts.append(f"{destination} -> {target}")
+        else:
+            conflicts.append(str(destination))
+    if conflicts:
+        raise RuntimeError("Existing destination left untouched: " + "\n".join(conflicts))
+    if repairs and (codex_home / "workstyle-install.json").exists() and state.get("root") != str(ROOT):
+        raise RuntimeError("Unrecognized installation state left untouched in " + str(codex_home))
+    return repairs
+
+
+def replace_link(destination, expected, target):
+    """Keep the old link in place until its replacement is ready."""
+    temporary = destination.with_name(destination.name + ".workstyle-" + secrets.token_hex(4))
+    temporary.symlink_to(target, target_is_directory=True)
+    try:
+        if destination.parent.is_symlink() or os.readlink(destination) != expected:
+            raise RuntimeError("Skill link changed during installation: " + str(destination))
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def remove_created_link(destination, source):
+    if destination.is_symlink() and os.readlink(destination) == str(source):
+        destination.unlink()
+
+
+def restore_profile(profile, candidate, previous):
+    if profile.is_symlink() or not profile.is_file() or profile.read_bytes() != candidate:
+        return
+    if previous is None:
+        profile.unlink()
+    else:
+        atomic_write(profile, previous)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--codex-home", type=Path,
@@ -162,9 +258,9 @@ def main():
     links = links_for(codex_home, bin_dir)
     profile = codex_home / "workstyle.config.toml"
     state_path = codex_home / "workstyle-install.json"
-    if state_path.is_symlink():
-        raise RuntimeError("Installation state must not be a symlink: " + str(state_path))
-    state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    state = load_json(state_path)
+    repairs = check_links(codex_home, bin_dir, state, uninstall=args.uninstall)
+    originals = state.get("previous_skill_links", {})
     if os.path.lexists(profile) and (profile.is_symlink() or not profile.is_file()):
         raise RuntimeError("Existing profile left untouched: " + str(profile))
     if args.uninstall:
@@ -172,7 +268,12 @@ def main():
                                  state.get("profile_sha256") != digest(profile.read_bytes())):
             raise RuntimeError("Profile is untracked or locally edited; uninstall refused: " + str(profile))
         for destination, source in links.items():
-            if destination.is_symlink() and destination.resolve() == source.resolve():
+            if destination.name in originals:
+                original = originals[destination.name]
+                if destination.is_symlink() and os.readlink(destination) != original:
+                    replace_link(destination, str(source), original)
+                    print("Restored", destination)
+            elif current_link(destination, source):
                 destination.unlink()
                 print("Removed", destination)
         if profile.is_file():
@@ -186,38 +287,54 @@ def main():
     for name, source in SKILLS.items():
         if not (source / "SKILL.md").is_file():
             raise RuntimeError("Missing skill: " + name)
-    for destination, source in links.items():
-        if os.path.lexists(destination) and not (
-            destination.is_symlink() and destination.resolve() == source.resolve()
-        ):
-            raise RuntimeError("Existing destination left untouched: " + str(destination))
     previous = profile.read_bytes() if profile.exists() else None
     candidate = rendered
     if previous is not None and previous != rendered:
         if not args.update:
             raise RuntimeError("Existing profile left untouched. Check before using --update: " + str(profile))
         candidate = updated_profile(previous, state, rendered)
-    if previous is not None and previous != candidate:
+    backup_profile = previous is not None and previous != candidate
+    if backup_profile or repairs:
         backups = codex_home / "backups"
+        if backups.is_symlink():
+            raise RuntimeError("Backup directory must not be a symlink: " + str(backups))
         backups.mkdir(mode=0o700, exist_ok=True)
         backup = backups / ("workstyle-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3))
         backup.mkdir(mode=0o700)
-        atomic_write(backup / profile.name, previous)
-        print("Profile backup:", backup)
-    for destination, source in links.items():
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        if not destination.is_symlink():
-            destination.symlink_to(source, target_is_directory=source.is_dir())
-        print("Linked", destination)
-    profile.parent.mkdir(parents=True, exist_ok=True)
-    if previous != candidate:
-        if profile.is_symlink() or (profile.read_bytes() if profile.exists() else None) != previous:
-            raise RuntimeError("Codex profile changed during installation. Retry after checking " + str(profile))
-        atomic_write(profile, candidate)
-    # Save only the source template and pristine hash, never personal preferences.
-    # Uninstall still requires an exact match with the pristine profile.
+        if backup_profile:
+            atomic_write(backup / profile.name, previous)
+            print("Profile backup:", backup)
+        if repairs:
+            atomic_write(backup / "skill-links.json", (json.dumps(repairs, indent=2) + "\n").encode())
+            print("Skill link backup:", backup / "skill-links.json")
+    # The pristine hash excludes personal preferences. Preserve original link text across updates.
     metadata = {"root": str(ROOT), "profile_sha256": digest(rendered), "profile_template": template}
-    atomic_write(state_path, (json.dumps(metadata, indent=2) + "\n").encode())
+    if originals or repairs:
+        metadata["previous_skill_links"] = {**originals, **repairs}
+    with ExitStack() as rollback:
+        for destination, source in links.items():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if destination.name in repairs:
+                old = repairs[destination.name]
+                if not missing_skill(destination):
+                    raise RuntimeError("Skill changed during installation: " + str(destination))
+                replace_link(destination, old, source)
+                rollback.callback(replace_link, destination, str(source), old)
+                print("Repaired", destination)
+            elif not os.path.lexists(destination):
+                destination.symlink_to(source, target_is_directory=source.is_dir())
+                rollback.callback(remove_created_link, destination, source)
+            elif not current_link(destination, source):
+                raise RuntimeError("Destination changed during installation: " + str(destination))
+            if destination.name not in repairs:
+                print("Linked", destination)
+        if previous != candidate:
+            if profile.is_symlink() or (profile.read_bytes() if profile.exists() else None) != previous:
+                raise RuntimeError("Codex profile changed during installation. Retry after checking " + str(profile))
+            atomic_write(profile, candidate)
+            rollback.callback(restore_profile, profile, candidate, previous)
+        atomic_write(state_path, (json.dumps(metadata, indent=2) + "\n").encode())
+        rollback.pop_all()
     print("Codex profile ready. The bootstrap installer provides the llm-work command.")
     return 0
 

@@ -1,5 +1,15 @@
 # Workstyle 安装验收
 
+## 2026 年 12 月 29 日 · Codex 旧技能链接修复
+
+Linux、Python 3.10.12、Node 22.17.1、Codex CLI 0.180.0、Claude Code 2.1.276 和 Cursor Agent 2026.11.22-e9042b2。运行 `python3 -m unittest discover -s tests -v`，132 项通过。
+
+- 在临时 HOME 放置指向已移走的 `workstyle/workflow/upstream/prototype` 的链接，初始没有 `workstyle-install.json`。在 `3b192d6` 上用 `python3 workflow/bootstrap.py --harness all` 复现冲突。应用安装器补丁后重跑同一命令，自动备份、替换链接并装齐 14 个技能。
+- 重复安装、`llm-work update --no-pull --skip-deps` 和三端 `doctor` 通过。核对了卸载后的原始链接文本。另将临时命令目录设为只读，在卸载中断后恢复权限并成功重试。
+- 测试覆盖空目录、多个绝对和相对链接、原目录仍有其他文件、同名个人技能、来源不明或循环链接、外部命令、配置冲突、写入安装记录失败及重试。预览不写入数据。
+
+实际安装使用独立 npm 缓存和本机 Chromium 缓存的副本，未测试公网下载、外部 MCP 或在线模型。
+
 ## 2026 年 12 月 29 日 · 1.1.0-beta.2 更新兼容性
 
 Linux、Python 3.10.12、Node 22.17.1、Codex CLI 0.180.0、Claude Code 2.1.276 和 Cursor Agent 2026.11.22-e9042b2。运行 `python3 -m unittest discover -s tests -v`，120 项通过。
