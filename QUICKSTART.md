@@ -89,6 +89,20 @@ python3 workflow/bootstrap.py --harness all --skip-deps --replace-legacy-browser
 
 `--replace-legacy-browser` 仅适用于有可验证旧 profile 备份、普通配置尚未登记的迁移。它不会覆盖已登记后改动的服务，也不会成为后续更新的默认选项。需要重置时，安装器先把原始 `config.toml` 完整保存到 `$CODEX_HOME/backups/workstyle-browser-*/`，再单独替换浏览器表及其子表。请妥善保管含个人设置的备份。
 
+#### 旧启动器和多端登记
+
+如果 Codex 的两项静态检查都通过了，随后在 `installs/codex.json` 看到 `Installation belongs to another checkout`，请保留现有登记、插件和备份。安装器会先核对三端共用的启动器、登记和插件指纹。旧源码目录已不存在且命令目录相同时，重跑原安装命令就能自动迁移。
+
+旧目录还在、无法访问或命令目录已变更时，确认要把这组登记转给当前源码后加 `--migrate-adapters`。三端完整安装且已有依赖时运行
+
+```bash
+python3 workflow/bootstrap.py --harness all --skip-deps --migrate-adapters
+```
+
+请沿用实际安装选项。只有一个旧登记时可以按需指定单端。多个旧登记需一起迁移。已经完成浏览器配置迁移的机器无需再次指定 `--replace-legacy-browser`。
+
+迁移保留默认 CLI，把原登记、需要替换的链接目标和被更新的插件保存到 `$WORKSTYLE_HOME/backups/checkout-*/`，并用当前源码重新生成受管插件。更换命令目录时，安装器保留原目录中的命令。迁移选项仅本次生效。未登记的同名命令、损坏的登记或本地修改过的插件仍受保护。
+
 ## 工作、学习与恢复
 
 日常只需记住 `llm-work`。进入项目文件夹后启动，它会先了解当前目录，再交给你安排任务：
@@ -296,7 +310,7 @@ llm-work update --dry-run
 
 命令已从 `workstyle` 更名为 `llm-work`。更新安装器会先创建新入口，再移除指向本仓库旧入口的受管链接；同名个人文件或其他仓库的链接不会删除。默认工具、插件与项目任务目录继续使用原有记录。`WORKSTYLE_HOME`、`.workstyle/tasks/` 和 Codex profile 名称属于内部存储约定，日常只需使用 `llm-work`。
 
-旧 Codex 安装若没有状态记录，参见[旧源码目录已移走，仍留有技能和配置](#旧源码目录已移走仍留有技能和配置)。已登记的安装移动克隆目录前，按下节撤回原安装，再从新位置安装。
+旧 Codex 安装若没有状态记录，参见[旧源码目录已移走，仍留有技能和配置](#旧源码目录已移走仍留有技能和配置)。计划移动克隆目录时，先按下节撤回原安装，再从新位置安装。已经移动且只剩通用登记冲突时，参见[旧启动器和多端登记](#旧启动器和多端登记)。
 
 ## 回退与卸载
 
@@ -313,6 +327,8 @@ python3 workflow/adapter_install.py --harness claude --uninstall
 ```
 
 这会把未被修改的受管插件移到 `backups/`，再删除安装记录。其他适配仍在使用时保留共享入口；默认选择与备份保留。确认无需恢复后可自行删除备份。自定义安装传入相同的 `--workstyle-home` 与 `--bin-dir`。
+
+迁移旧登记中途停止时，先用相同的安装命令继续。新旧源码的登记并存时，单端卸载会为保护共享启动器而停止。要退回原源码版本，请完成迁移后按上面的方法逐个卸载新适配。恢复旧源码目录后可用原版安装器重新登记。需要核对原始内容时，保留历次 `checkout-*/` 下的 `installs/`、`links.json` 和 `plugins/`。Codex 配置有自己的回退步骤。
 
 撤回普通 Codex 配置时，使用安装输出的实际备份目录：
 

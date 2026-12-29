@@ -7,14 +7,13 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 
 from harnesses import HARNESSES, ROOT, WORKSTYLE_VERSION, executable, load_json, plugin_path, workstyle_home
-from install import SKILLS, atomic_write, profile_text
+from install import SKILLS, atomic_write, profile_text, replace_link
 
 
 # Claude adds the plugin namespace to every MCP tool name; keep it within
@@ -112,13 +111,37 @@ def render_plugin(harness, browser=None, workflow_only=False):
     return files
 
 
-def owned_state(home, harness):
+def registration(home, harness):
     path = home / "installs" / (harness + ".json")
+    if os.path.lexists(path) and (path.is_symlink() or not path.is_file()):
+        raise RuntimeError("Expected a regular installation record: " + str(path))
     state = load_json(path)
-    if path.exists() and (state.get("root") != str(ROOT) or state.get("harness") != harness
-                          or not isinstance(state.get("files"), dict) or not isinstance(state.get("bin_dir"), str)):
-        raise RuntimeError("Installation belongs to another checkout or has invalid metadata: " + str(path))
+    if path.exists():
+        for key in ("root", "bin_dir"):
+            value = state.get(key)
+            if (not isinstance(value, str) or "\0" in value or not Path(value).is_absolute()
+                    or ".." in Path(value).parts or str(Path(value)) != value):
+                raise RuntimeError("Invalid installation path in " + str(path))
+        if (state.get("harness") != harness or not isinstance(state.get("files"), dict)
+                or (harness == "codex" and state["files"])):
+            raise RuntimeError("Invalid installation metadata: " + str(path))
     return state
+
+
+def owned_state(home, harness):
+    state = registration(home, harness)
+    if state and state["root"] != str(ROOT):
+        raise RuntimeError("Installation belongs to another checkout: " + str(home / "installs" / (harness + ".json"))
+                           + ". Run workflow/bootstrap.py with the original installation options to migrate it.")
+    return state
+
+
+def checked_plugin(home, harness, state):
+    bundle = plugin_path(home, harness)
+    current = tree_files(bundle) if harness != "codex" else None
+    if current is not None and (not state or fingerprints(current) != state["files"]):
+        raise RuntimeError("Plugin is untracked or locally edited; left untouched: " + str(bundle))
+    return current
 
 
 def verify_installation(home, harness):
@@ -133,30 +156,35 @@ def verify_installation(home, harness):
     return state
 
 
-def install_adapter(home, harness, bindir, rendered=None, update=False, uninstall=False, *, options=None):
+def install_adapter(home, harness, bindir, rendered=None, update=False, uninstall=False, *, options=None,
+                    migration=None):
+    if uninstall and migration is not None:
+        raise ValueError("Adapter migration cannot be used for uninstall")
     safe_home(home)
     for directory in (home, bindir):
         for path in (directory, *directory.parents):
             if path.exists() and not path.is_dir():
                 raise RuntimeError("Installation directory is blocked by a file: " + str(path))
-    state = owned_state(home, harness)
+    moving = migration is not None and harness in migration.records
+    state = registration(home, harness) if moving else owned_state(home, harness)
     link = bindir / "llm-work"
     source = ROOT / "bin/llm-work"
     legacy_link = bindir / "workstyle"
     legacy_source = ROOT / "bin/workstyle"
-    legacy_target = (os.readlink(legacy_link) if legacy_link.is_symlink()
-                     and legacy_link.resolve() == legacy_source.resolve() else None)
-    if os.path.lexists(link) and not (link.is_symlink() and link.resolve() == source.resolve()):
+    previous_target = migration.links.get(link.name) if migration else None
+    legacy_target = migration.links.get(legacy_link.name) if migration else None
+    if legacy_target is None and legacy_link.is_symlink() and legacy_link.resolve() == legacy_source.resolve():
+        legacy_target = os.readlink(legacy_link)
+    if previous_target is None and os.path.lexists(link) and not (link.is_symlink() and link.resolve() == source.resolve()):
         raise RuntimeError("Existing launcher left untouched: " + str(link))
-    if state and state["bin_dir"] != str(bindir):
+    if state and not moving and state["bin_dir"] != str(bindir):
         raise RuntimeError("Use the original --bin-dir for this installation: " + state["bin_dir"])
     bundle = plugin_path(home, harness)
-    current = tree_files(bundle) if harness != "codex" else None
-    if current is not None and (not state or fingerprints(current) != state["files"]):
-        raise RuntimeError("Plugin is untracked or locally edited; left untouched: " + str(bundle))
-    if not uninstall and current is not None and current != rendered and not update:
+    current = checked_plugin(home, harness, state)
+    if not uninstall and current is not None and current != rendered and not (update or moving):
         raise RuntimeError("Plugin differs from source; use --update for an unedited managed plugin")
-    others = [owned_state(home, name) for name in HARNESSES if name != harness]
+    if migration is None:
+        others = [owned_state(home, name) for name in HARNESSES if name != harness]
     state_path = home / "installs" / (harness + ".json")
     if uninstall:
         # Move the complete snapshot out of service before removing metadata.
@@ -199,29 +227,39 @@ def install_adapter(home, harness, bindir, rendered=None, update=False, uninstal
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     (home / "installs").mkdir(exist_ok=True)
     previous_state = state_path.read_bytes() if state_path.exists() else None
-    link_created = state_written = settings_created = bundle_changed = legacy_removed = False
-    backup = None
+    if moving and previous_state != migration.records[harness]:
+        raise RuntimeError("Installation record changed during migration: " + str(state_path))
+    link_created = link_replaced = state_written = settings_created = legacy_removed = False
+    backup = temporary = None
     try:
         if rendered is not None and current != rendered:
             (home / "plugins").mkdir(exist_ok=True)
-            with tempfile.TemporaryDirectory(prefix=".workstyle-stage-", dir=home) as temporary:
-                stage = Path(temporary) / harness
-                stage.mkdir()
-                for relative, (data, mode) in rendered.items():
-                    path = stage / relative
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(data)
-                    path.chmod(mode)
-                if current is not None:
+            temporary = tempfile.TemporaryDirectory(prefix=".workstyle-stage-", dir=home)
+            stage = Path(temporary.name) / harness
+            stage.mkdir()
+            for relative, (data, mode) in rendered.items():
+                path = stage / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                path.chmod(mode)
+            if current is not None:
+                if moving:
+                    destination = migration.backup / "plugins" / harness
+                    destination.parent.mkdir(exist_ok=True)
+                else:
                     backups = home / "backups"
                     backups.mkdir(exist_ok=True)
-                    destination = Path(tempfile.mkdtemp(prefix=harness + "-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-", dir=backups)) / harness
-                    bundle.rename(destination)
-                    backup = destination
-                stage.rename(bundle)
-                bundle_changed = True
+                    prefix = harness + "-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-"
+                    destination = Path(tempfile.mkdtemp(prefix=prefix, dir=backups)) / harness
+                if tree_files(bundle) != current:
+                    raise RuntimeError("Plugin changed during installation: " + str(bundle))
+                bundle.rename(destination)
+                backup = destination
         bindir.mkdir(parents=True, exist_ok=True)
-        if not link.is_symlink():
+        if previous_target is not None:
+            replace_link(link, previous_target, source)
+            link_replaced = True
+        elif not link.is_symlink():
             link.symlink_to(source)
             link_created = True
         if not (home / "settings.json").exists():
@@ -234,18 +272,26 @@ def install_adapter(home, harness, bindir, rendered=None, update=False, uninstal
             options = state.get("options")
         if options is not None:
             metadata["options"] = options
-        atomic_write(state_path, json_bytes(metadata))
-        state_written = True
         if legacy_target is not None:
+            if os.readlink(legacy_link) != legacy_target:
+                raise RuntimeError("Legacy launcher changed during installation: " + str(legacy_link))
             legacy_link.unlink()
             legacy_removed = True
-    except (OSError, RuntimeError, ValueError):
-        if bundle_changed:
-            shutil.rmtree(bundle)
+        if state_path.is_symlink() or (state_path.read_bytes() if state_path.exists() else None) != previous_state:
+            raise RuntimeError("Installation record changed during installation: " + str(state_path))
+        # Publish the new tree last. After a hard stop, bootstrap can rebuild a
+        # missing plugin under either record, but will never accept unknown edits.
+        atomic_write(state_path, json_bytes(metadata))
+        state_written = True
+        if temporary:
+            stage.rename(bundle)
+    except (OSError, RuntimeError, ValueError, KeyboardInterrupt):
         if backup:
             backup.rename(bundle)
         if link_created:
             link.unlink()
+        if link_replaced:
+            replace_link(link, str(source), previous_target)
         if settings_created:
             (home / "settings.json").unlink()
         if state_written:
@@ -256,6 +302,11 @@ def install_adapter(home, harness, bindir, rendered=None, update=False, uninstal
         if legacy_removed:
             legacy_link.symlink_to(legacy_target)
         raise
+    finally:
+        if temporary:
+            temporary.cleanup()
+    if migration:
+        migration.links.clear()  # All harnesses share the same launcher.
     if backup:
         print("Plugin backup:", backup)
     print("Ready:", harness, "— run llm-work (or llm-work --harness " + harness + ")")
@@ -310,6 +361,20 @@ def check_adapter(home, harness, mcp=False):
     return 1 if any(isinstance(value, dict) and value.get("status") == "fail" for value in report.values()) else 0
 
 
+def register_adapter(home, harness, bindir, *, browser=None, workflow_only=False, codex_home=None,
+                     update=False, migration=None):
+    rendered = None if harness == "codex" else render_plugin(harness, browser, workflow_only)
+    options = None
+    if harness != "codex" or codex_home is not None:
+        options = {"workflow_only": workflow_only,
+                   "browser_executable": str(browser.expanduser().resolve()) if browser else None}
+        if harness == "codex":
+            options["codex_home"] = str(codex_home.expanduser().resolve())
+    if migration and migration.backup is None:
+        migration.save(home)
+    install_adapter(home, harness, bindir, rendered, update, options=options, migration=migration)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--harness", choices=HARNESSES, required=True)
@@ -329,17 +394,12 @@ def main():
     home = args.workstyle_home.expanduser().absolute()
     if args.check:
         return check_adapter(home, args.harness, args.mcp)
-    rendered = None if args.uninstall or args.harness == "codex" else render_plugin(
-        args.harness, args.browser_executable, args.workflow_only)
-    options = None
-    if args.harness != "codex" or args.codex_home is not None:
-        options = {"workflow_only": args.workflow_only,
-                   "browser_executable": (str(args.browser_executable.expanduser().resolve())
-                                          if args.browser_executable else None)}
-        if args.harness == "codex":
-            options["codex_home"] = str(args.codex_home.expanduser().resolve())
-    install_adapter(home, args.harness, args.bin_dir.expanduser().resolve(), rendered, args.update, args.uninstall,
-                    options=options)
+    bindir = args.bin_dir.expanduser().resolve()
+    if args.uninstall:
+        install_adapter(home, args.harness, bindir, uninstall=True)
+    else:
+        register_adapter(home, args.harness, bindir, browser=args.browser_executable, workflow_only=args.workflow_only,
+                         codex_home=args.codex_home, update=args.update)
     return 0
 
 

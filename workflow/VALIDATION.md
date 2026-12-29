@@ -1,5 +1,14 @@
 # Workstyle 安装验收
 
+## 2026 年 12 月 29 日 · 旧源码目录的多端登记
+
+Linux、Python 3.10.12、Node 22.17.1、Codex CLI 0.180.0、Claude Code 2.1.276 和 Cursor Agent 2026.11.22-e9042b2。运行 `python3 -m unittest discover -s tests -v`，163 项通过。
+
+- 在临时 HOME 中用 `244620e` 生成旧 Codex 配置，再从历史版本安装三端启动器和插件。移走旧源码后，用 `dcde1a6` 和 `511646a` 依次重现浏览器冲突、两项 Codex 检查通过后在 `installs/codex.json` 处停止。保留同一个目录继续安装。
+- 验证 `422fcb4` 的 `workstyle` 旧命令和 `d00a1b1` 的 `llm-work` 命令。用 `8789441` 验证旧源码仍在时默认停止，显式迁移后成功。核对原登记、链接目标、两份插件及权限的备份，保留默认 CLI、已迁移的 Codex 配置和全部 Codex 备份。
+- 真实 CLI 通过三端重复安装、`doctor`、本地更新和卸载。按原顺序回退 Codex 后，14 个技能链接和 3 份原始配置文件完整恢复。测试使用合成个人设置，没有读取报错账户的登记或调用在线服务。
+- 故障测试覆盖登记写入失败、强制中断后重跑、登记与插件指纹异常、个人命令、未选中的旧登记、插件本地修改及更换命令目录。
+
 ## 2026 年 12 月 29 日 · 普通配置中的旧浏览器 MCP 冲突
 
 Linux、Python 3.10.12、Node 22.17.1、Codex CLI 0.180.0、Claude Code 2.1.276 和 Cursor Agent 2026.11.22-e9042b2。运行 `python3 -m unittest discover -s tests -v`，152 项通过。
