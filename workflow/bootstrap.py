@@ -11,7 +11,8 @@ import subprocess
 import sys
 
 from harnesses import HARNESSES, executable, load_json, workstyle_home
-from install import check_links
+from install import atomic_write, check_links, legacy_backup
+from legacy import adopt_baseline
 
 ROOT = Path(__file__).resolve().parent.parent
 BROWSER = ROOT / "workflow/browser"
@@ -97,7 +98,11 @@ def main():
         if harness == "codex":
             run([sys.executable, ROOT / "workflow/install.py", *common, "--bin-dir", bindir, *update, *browser])
             if not args.workflow_only:
-                run([sys.executable, ROOT / "baseline/apply.py", *common, *update])
+                record = load_json(home / "workstyle-install.json").get("legacy_profile")
+                previous = legacy_backup(home, record) if record else None
+                with adopt_baseline(home, previous, atomic_write) as adopting:
+                    baseline_update = ["--update"] if adopting else update
+                    run([sys.executable, ROOT / "baseline/apply.py", *common, *baseline_update])
             run([sys.executable, ROOT / "workflow/check.py", *common, *(["--mcp"] if args.mcp else []),
                  *([] if args.workflow_only else ["--skip-context7"])])
             if not args.workflow_only:

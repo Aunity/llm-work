@@ -62,9 +62,19 @@ python3 workflow/bootstrap.py --harness claude --skip-deps
 
 重复运行不会覆盖同名用户技能或不同内容的个人约定。任一步失败都会以非零状态停止；安装按阶段进行，前面已经成功的阶段会保留，解决报错后重新运行即可。
 
-如果旧版安装报 `Existing destination left untouched`，例如 `skills/prototype` 仍指向已移走的 Workstyle 目录，取得修复后的源码后直接重跑原安装命令即可。无需手动删除链接或补建 `workstyle-install.json`。已完成浏览器依赖安装时可加 `--skip-deps`。
+### 旧源码目录已移走，仍留有技能和配置
 
-安装器只自动修复五个工作流技能中符合以下条件的符号链接。原路径必须位于 `workstyle`、`llm-work` 或 `llm-work-src` 目录下，末尾与该技能在仓库中的路径完全一致，且原位置缺少 `SKILL.md`。安装前会将原链接指向保存到 `$CODEX_HOME/backups/workstyle-*/skill-links.json`。原目录和其中的文件保持原样。真实目录、仍可用的外部技能、无法确认来源的链接和同名外部命令仍受保护。
+旧版可能在 `skills/prototype` 报 `Existing destination left untouched`，或在 `workstyle.config.toml` 报 `Existing profile left untouched`。取得修复后的源码，沿用原安装选项重跑即可。无需删除链接、移走配置或补建 `workstyle-install.json`。例如三端安装已经完成 npm 和 Chromium 准备时可以运行
+
+```bash
+python3 workflow/bootstrap.py --harness all --skip-deps
+```
+
+如果只有 Codex，省略 `--harness all`。缺少安装记录时，安装器会核对旧版模板、工作规则、来源目录和浏览器 MCP。能确认来源时会先把原始 profile 保存到 `$CODEX_HOME/backups/workstyle-*/`，再迁移受管配置并保留模型、推理强度、界面和项目信任偏好。原来指定了自定义浏览器时，请沿用相同的 `--browser-executable`。
+
+对五个工作流技能，安装器只修复指向 `workstyle`、`llm-work` 或 `llm-work-src` 目录中同一技能路径且缺少 `SKILL.md` 的符号链接。原指向会保存到 `$CODEX_HOME/backups/workstyle-*/skill-links.json`。
+
+完整安装还会核对普通 Codex 配置中与旧 profile 一致的浏览器 MCP、已知旧版的全局约定和同一旧源码目录下的九个基础技能。普通配置单独备份到 `$CODEX_HOME/backups/cli-baseline-*/`。`--workflow-only` 跳过这一步。个人目录、可用的外部技能、同名外部命令和改过的受管设置仍受保护。无法验证来源时会停止，`--update` 也不会强制接管。
 
 ## 工作、学习与恢复
 
@@ -273,7 +283,7 @@ llm-work update --dry-run
 
 命令已从 `workstyle` 更名为 `llm-work`。更新安装器会先创建新入口，再移除指向本仓库旧入口的受管链接；同名个人文件或其他仓库的链接不会删除。默认工具、插件与项目任务目录继续使用原有记录。`WORKSTYLE_HOME`、`.workstyle/tasks/` 和 Codex profile 名称属于内部存储约定，日常只需使用 `llm-work`。
 
-旧 Codex 安装若没有状态记录，先运行 `python3 workflow/bootstrap.py --skip-deps --update` 登记；仅在当前文件与期望配置一致时登记。内容不同会保留原文件并停止，需要先核对差异。移动克隆目录前按下节撤回原安装，再从新位置安装。
+旧 Codex 安装若没有状态记录，参见[旧源码目录已移走，仍留有技能和配置](#旧源码目录已移走仍留有技能和配置)。已登记的安装移动克隆目录前，按下节撤回原安装，再从新位置安装。
 
 ## 回退与卸载
 
@@ -306,7 +316,9 @@ python3 workflow/install.py --uninstall
 python3 workflow/adapter_install.py --harness codex --uninstall
 ```
 
-自定义安装时传入同一组 `--codex-home` 和 `--bin-dir`。旧版无状态记录的安装需先登记。卸载会拒绝删除带有个人偏好的 profile。请先在仓库外备份该文件，再将其移出配置目录，随后重试卸载。浏览器缓存、仓库、其他技能和账户信息保留，是否删除依赖目录由你决定。
+自定义安装时传入同一组 `--codex-home` 和 `--bin-dir`。卸载会拒绝删除安装后由用户修改过的 profile。请先在仓库外备份该文件，再将其移出配置目录，随后重试卸载。浏览器缓存、仓库、其他技能和账户信息保留，是否删除依赖目录由你决定。
+
+如果安装器迁移了无记录的旧 profile，请保留两层备份。完整回退时先按上面的顺序恢复普通配置，再执行 `workflow/install.py --uninstall`。最后一步会从经过校验的备份还原迁移前的 profile，并恢复旧基础技能链接和原有的登记状态。精简安装只需撤回工作流和对应适配。
 
 卸载时，`workflow/install.py --uninstall` 会将自动修复过且仍指向本次安装的技能链接恢复到原指向。旧源码已移走时，恢复的链接仍会失效。若你后来替换了该链接，卸载会停止并保留现状。
 

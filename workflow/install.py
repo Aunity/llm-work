@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 from harnesses import load_json
+from legacy import parse_toml, previous_root, restore_baseline
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS = {
@@ -59,10 +60,10 @@ def profile_text(browser_executable=None, template=None):
                           (ROOT / "workflow/core.md").read_text(encoding="utf-8"))
 
 
-def render_profile(text, node, cli, browser, core):
+def render_profile(text, node, cli, browser, core, root=ROOT):
     for key, value in {"NODE": node, "BROWSER_CLI": cli, "CHROME": browser, "CORE": core}.items():
         text = text.replace("@" + key + "@", json.dumps(value))
-    return text.replace("@SOURCE@", str(ROOT / "workflow/profile.template.toml"))
+    return text.replace("@SOURCE@", str(root / "workflow/profile.template.toml"))
 
 
 def refresh_generated_lines(previous, original, rendered):
@@ -91,33 +92,66 @@ def refresh_generated_lines(previous, original, rendered):
     return b"".join(local)
 
 
-def updated_profile(previous, state, rendered=None):
+def legacy_original(current, previous, rendered):
+    """Rebuild an unregistered profile only from known releases and matching paths."""
+    browser = current["mcp_servers"]["workstyle_browser"]
+    root = previous_root(browser)
+    node = Path(browser["command"])
+    header = f"# Workstyle managed profile. Source: {root / 'workflow/profile.template.toml'}".encode()
+    chrome = Path(browser["args"][-1])
+    if (not node.is_absolute() or node.name not in {"node", "node.exe"} or ".." in node.parts
+            or not chrome.is_absolute() or ".." in chrome.parts or previous.splitlines().count(header) != 1):
+        raise ValueError
+    if rendered and str(chrome) != parse_toml(rendered)["mcp_servers"]["workstyle_browser"]["args"][-1]:
+        # Playwright revisions move between installations. Do not silently switch
+        # away from a browser the user selected with --browser-executable.
+        if not any(p.startswith("chromium-") and p[9:].isdigit() for p in chrome.parts):
+            raise RuntimeError("Custom browser left untouched. Use the original --browser-executable to migrate.")
+    core = current["developer_instructions"]
+    if not isinstance(core, str) or digest(core.encode()) not in {
+        "7a42fab511c85fa15d07677204f19b0ba922688d9a54d1785455b6433a8eac79",  # 244620e
+        "74e77dea4dc96b5bcf6abea635150608bb5ff5eee18c48049fe01635c69216c2",  # 422fcb4
+        "5b1b59caa9566dbb69028986a13777b2f458776bb12828de6a87dcc6088ff7c3",  # 1861699
+        "531e8de7cb8fbe89acdfa533a8b781e969e438dec7ca99e20ba8a6a0c1fa2aaf",  # 16064fb
+        digest((ROOT / "workflow/core.md").read_bytes()),
+    }:
+        raise ValueError
+    template = profile_template()
+    if b'developer_instructions = """\n' in previous:
+        template = template.replace("@CORE@", '"""\n' + core + '"""')
+    return render_profile(template, browser["command"], browser["args"][0], browser["args"][-1], core, root).encode()
+
+
+def updated_profile(previous, state, rendered=None, *, legacy=False):
     """Verify ownership and managed settings, optionally refreshing generated lines."""
     conflict = RuntimeError("Codex profile is foreign or locally edited. Check workstyle.config.toml")
-    if not isinstance(state, dict) or state.get("root") != str(ROOT):
+    if legacy:
+        conflict = RuntimeError("Cannot verify unregistered workstyle.config.toml. "
+                                "Existing profile left untouched. No settings were replaced.")
+    if not isinstance(state, dict) or (not legacy and state.get("root") != str(ROOT)):
         raise conflict
     expected = state.get("profile_sha256")
     if digest(previous) == expected:
         return previous if rendered is None else rendered
 
     try:
-        import tomllib
-    except ImportError:
-        import tomli as tomllib
-
-    try:
-        current = tomllib.loads(previous.decode())
+        current = parse_toml(previous)
         browser = current["mcp_servers"]["workstyle_browser"]
-        # Legacy installations used the same template but stored only the hash.
-        # Rebuild the pristine profile with the old paths and rules, then verify it.
-        template = state.get("profile_template", profile_template())
-        if not isinstance(template, str):
-            raise conflict
-        original = render_profile(template, browser["command"], browser["args"][0], browser["args"][-1],
-                                  current["developer_instructions"]).encode()
-        if digest(original) != expected:
-            raise conflict
-        defaults = tomllib.loads(original.decode())
+        if legacy:
+            normalized = previous.replace(b"\r\n", b"\n")
+            original = legacy_original(current, normalized, rendered)
+            if original == normalized:
+                return previous if rendered is None else rendered
+        else:
+            # Registered older installations stored only the hash.
+            template = state.get("profile_template", profile_template())
+            if not isinstance(template, str):
+                raise conflict
+            original = render_profile(template, browser["command"], browser["args"][0], browser["args"][-1],
+                                      current["developer_instructions"]).encode()
+            if digest(original) != expected:
+                raise conflict
+        defaults = parse_toml(original)
         projects = current.get("projects", {})
         if (current == defaults or not isinstance(current.get("model_reasoning_effort"), str)
                 or not isinstance(current.get("model", ""), str)
@@ -139,7 +173,7 @@ def updated_profile(previous, state, rendered=None):
         if rendered is None or original == rendered:
             return previous
         result = refresh_generated_lines(previous, original, rendered)
-        if not matches(tomllib.loads(result.decode()), tomllib.loads(rendered.decode())):
+        if not matches(parse_toml(result), parse_toml(rendered)):
             raise conflict
         return result
     except (KeyError, IndexError, TypeError, ValueError):
@@ -244,6 +278,20 @@ def restore_profile(profile, candidate, previous):
         atomic_write(profile, previous)
 
 
+def legacy_backup(home, record):
+    """Return only a verified, private, local copy of the displaced profile."""
+    name = record.get("directory") if isinstance(record, dict) else None
+    if not isinstance(name, str) or not name.startswith("workstyle-") or Path(name).name != name:
+        raise RuntimeError("Invalid legacy profile backup record")
+    path = home / "backups" / name / "workstyle.config.toml"
+    if any(item.is_symlink() for item in (path.parent.parent, path.parent, path)) or not path.is_file():
+        raise RuntimeError("Missing or linked legacy profile backup: " + str(path))
+    data = path.read_bytes()
+    if digest(data) != record.get("sha256"):
+        raise RuntimeError("Legacy profile backup changed: " + str(path))
+    return data
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--codex-home", type=Path,
@@ -261,12 +309,19 @@ def main():
     state = load_json(state_path)
     repairs = check_links(codex_home, bin_dir, state, uninstall=args.uninstall)
     originals = state.get("previous_skill_links", {})
+    legacy_record = state.get("legacy_profile")
+    if legacy_record is not None and (not isinstance(legacy_record, dict) or state.get("root") != str(ROOT)):
+        raise RuntimeError("Invalid legacy profile record: " + str(state_path))
     if os.path.lexists(profile) and (profile.is_symlink() or not profile.is_file()):
         raise RuntimeError("Existing profile left untouched: " + str(profile))
     if args.uninstall:
+        saved = legacy_backup(codex_home, legacy_record) if legacy_record is not None else None
+        expected = (legacy_record.get("installed_sha256") if saved is not None else state.get("profile_sha256"))
         if profile.exists() and (state.get("root") != str(ROOT) or
-                                 state.get("profile_sha256") != digest(profile.read_bytes())):
+                                 expected != digest(profile.read_bytes())):
             raise RuntimeError("Profile is untracked or locally edited; uninstall refused: " + str(profile))
+        if saved is not None:
+            restore_baseline(codex_home, saved, atomic_write)
         for destination, source in links.items():
             if destination.name in originals:
                 original = originals[destination.name]
@@ -276,7 +331,10 @@ def main():
             elif current_link(destination, source):
                 destination.unlink()
                 print("Removed", destination)
-        if profile.is_file():
+        if saved is not None:
+            atomic_write(profile, saved)
+            print("Restored", profile)
+        elif profile.is_file():
             profile.unlink()
             print("Removed", profile)
         if state_path.exists() and state.get("root") == str(ROOT):
@@ -289,11 +347,12 @@ def main():
             raise RuntimeError("Missing skill: " + name)
     previous = profile.read_bytes() if profile.exists() else None
     candidate = rendered
+    adopting = previous is not None and previous != rendered and not state_path.exists()
     if previous is not None and previous != rendered:
-        if not args.update:
+        if not adopting and not args.update and state.get("profile_sha256") != digest(rendered):
             raise RuntimeError("Existing profile left untouched. Check before using --update: " + str(profile))
-        candidate = updated_profile(previous, state, rendered)
-    backup_profile = previous is not None and previous != candidate
+        candidate = updated_profile(previous, state, rendered, legacy=adopting)
+    backup_profile = adopting or (previous is not None and previous != candidate)
     if backup_profile or repairs:
         backups = codex_home / "backups"
         if backups.is_symlink():
@@ -304,6 +363,10 @@ def main():
         if backup_profile:
             atomic_write(backup / profile.name, previous)
             print("Profile backup:", backup)
+            if adopting:
+                legacy_record = {"directory": backup.name, "sha256": digest(previous),
+                                 "installed_sha256": digest(candidate)}
+                print("Migrating verified legacy Workstyle profile:", profile)
         if repairs:
             atomic_write(backup / "skill-links.json", (json.dumps(repairs, indent=2) + "\n").encode())
             print("Skill link backup:", backup / "skill-links.json")
@@ -311,6 +374,10 @@ def main():
     metadata = {"root": str(ROOT), "profile_sha256": digest(rendered), "profile_template": template}
     if originals or repairs:
         metadata["previous_skill_links"] = {**originals, **repairs}
+    if legacy_record is not None:
+        if previous is not None and legacy_record.get("installed_sha256") == digest(previous):
+            legacy_record["installed_sha256"] = digest(candidate)
+        metadata["legacy_profile"] = legacy_record
     with ExitStack() as rollback:
         for destination, source in links.items():
             destination.parent.mkdir(parents=True, exist_ok=True)

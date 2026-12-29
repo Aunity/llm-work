@@ -1,5 +1,15 @@
 # Workstyle 安装验收
 
+## 2026 年 12 月 29 日 · 缺少安装记录的旧配置迁移
+
+Linux、Python 3.10.12、Node 22.17.1、Codex CLI 0.180.0、Claude Code 2.1.276 和 Cursor Agent 2026.11.22-e9042b2。运行 `python3 -m unittest discover -s tests -v`，143 项通过。
+
+- 用 `244620e`、`422fcb4`、`8789441`、`3b192d6` 的安装器生成两层配置和 14 个技能链接，再移走源码和安装记录。四组样例在 `af7779c` 上都因 profile 冲突停止，使用 `--update` 仍失败。修复后四组都能安装并重复更新。
+- 从最早版本和 `v1.1.0-beta.1` 分别构造临时 HOME，加入个人偏好及其他 MCP。使用真实 CLI、独立的离线 npm 缓存与 Chromium 缓存副本运行 `python3 workflow/bootstrap.py --harness all`，验证重复安装、已登记更新及三端 `doctor`。按顺序恢复普通配置并卸载，核对原来 14 个链接的文本、3 个文件的原始字节及两份登记文件的缺失状态。
+- 回归测试另覆盖仅缺工作流登记、精简安装后再完整安装、旧浏览器版本和自定义浏览器、个人命令与规则冲突、损坏的备份、写入中断、并发编辑及失败重试。
+
+验证使用仓库留存的历史安装程序和合成个人配置。没有读取报错账户的 profile，未验证早于仓库历史的其他模板或在线服务。
+
 ## 2026 年 12 月 29 日 · Codex 旧技能链接修复
 
 Linux、Python 3.10.12、Node 22.17.1、Codex CLI 0.180.0、Claude Code 2.1.276 和 Cursor Agent 2026.11.22-e9042b2。运行 `python3 -m unittest discover -s tests -v`，132 项通过。
